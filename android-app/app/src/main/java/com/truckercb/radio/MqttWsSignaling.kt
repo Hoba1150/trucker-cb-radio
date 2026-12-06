@@ -13,14 +13,15 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Minimal MQTT 3.1.1 over WebSocket (WSS) transport supporting both
- * JSON control messages and binary voice frames over public brokers.
+ * Minimal MQTT 3.1.1 over WebSocket transport pinned to the HiveMQ cluster
+ * (WSS 8884 -> WS 8000 -> auto-retry) so every user in a room always reaches
+ * the exact same broker cluster without silent isolation.
  */
 class MqttWsSignaling(
     private val httpClient: OkHttpClient,
     private val brokers: List<String> = listOf(
         "wss://broker.hivemq.com:8884/mqtt",
-        "wss://test.mosquitto.org:8081/"
+        "ws://broker.hivemq.com:8000/mqtt"
     ),
     private val listener: Listener
 ) {
@@ -33,6 +34,7 @@ class MqttWsSignaling(
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var pingTask: ScheduledFuture<*>? = null
+    private var reconnectTask: ScheduledFuture<*>? = null
     private var webSocket: WebSocket? = null
     private var ctrlTopic: String = ""
     private var audioTopic: String = ""
@@ -44,9 +46,10 @@ class MqttWsSignaling(
 
     fun connect(roomPrefix: String, peerId: String, lwtPayload: String) {
         closedByUser = false
+        reconnectTask?.cancel(false)
         ctrlTopic = "$roomPrefix/ctrl"
         audioTopic = "$roomPrefix/aud"
-        clientId = "mg_$peerId"
+        clientId = "mg_${peerId}_${System.currentTimeMillis() % 10000}"
         willPayload = lwtPayload
         brokerIndex = 0
         connectNextBroker()
@@ -55,7 +58,11 @@ class MqttWsSignaling(
     private fun connectNextBroker() {
         if (closedByUser) return
         if (brokerIndex >= brokers.size) {
-            listener.onDisconnected("تعذر الاتصال بشبكة الربط")
+            listener.onDisconnected("إعادة المحاولة...")
+            brokerIndex = 0
+            reconnectTask = scheduler.schedule({
+                if (!closedByUser) connectNextBroker()
+            }, 2500, TimeUnit.MILLISECONDS)
             return
         }
         val url = brokers[brokerIndex++]
@@ -83,7 +90,11 @@ class MqttWsSignaling(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 stopPing()
                 if (!closedByUser) {
-                    listener.onDisconnected("انقطع الاتصال")
+                    listener.onDisconnected("انقطع الاتصال - إعادة الربط...")
+                    brokerIndex = 0
+                    reconnectTask = scheduler.schedule({
+                        if (!closedByUser) connectNextBroker()
+                    }, 1500, TimeUnit.MILLISECONDS)
                 }
             }
         })
@@ -101,6 +112,7 @@ class MqttWsSignaling(
 
     fun disconnect() {
         closedByUser = true
+        reconnectTask?.cancel(false)
         stopPing()
         try {
             webSocket?.send(byteArrayOf(0xE0.toByte(), 0x00).toByteString())
@@ -122,7 +134,7 @@ class MqttWsSignaling(
                 webSocket?.send(byteArrayOf(0xC0.toByte(), 0x00).toByteString())
             } catch (_: Throwable) {
             }
-        }, 20, 20, TimeUnit.SECONDS)
+        }, 18, 18, TimeUnit.SECONDS)
     }
 
     private fun stopPing() {

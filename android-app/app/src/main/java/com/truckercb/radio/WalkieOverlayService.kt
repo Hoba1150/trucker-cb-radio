@@ -51,6 +51,8 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         const val EXTRA_STATIC_VOL = "static_vol"
         const val EXTRA_MIC_GAIN = "mic_gain"
         const val EXTRA_RADIO_EFFECT = "radio_effect"
+        const val EXTRA_DUCK_GAME = "duck_game"
+        const val EXTRA_NOISE_GATE = "noise_gate"
         const val EXTRA_OVERLAY_SIZE_DP = "overlay_size_dp"
         const val EXTRA_OVERLAY_ALPHA = "overlay_alpha"
         const val EXTRA_ACCENT_COLOR = "accent_color"
@@ -69,8 +71,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var tvPttIcon: TextView? = null
     private var tvPttLabel: TextView? = null
     private var tvOverlayStatus: TextView? = null
-    private var btnSwitchMode: TextView? = null
-    private var btnMuteSpeaker: TextView? = null
 
     private lateinit var soundEngine: RadioSoundEngine
     private lateinit var voiceEngine: VoiceEngine
@@ -111,7 +111,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             return START_STICKY
         }
 
-        // If user just granted overlay permission while service was running in fallback mode
         if (overlayView == null && Settings.canDrawOverlays(this)) {
             createOverlayView()
         }
@@ -161,7 +160,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
         if (intent.hasExtra(EXTRA_STATIC)) {
             soundEngine.staticEnabled = intent.getBooleanExtra(EXTRA_STATIC, true)
-            soundEngine.setStaticActive(isTransmitting || isReceiving)
+            soundEngine.setStaticActive(isReceiving && !isTransmitting)
         }
         if (intent.hasExtra(EXTRA_STATIC_VOL)) {
             soundEngine.staticVolume = intent.getFloatExtra(EXTRA_STATIC_VOL, 0.35f)
@@ -172,6 +171,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         if (intent.hasExtra(EXTRA_RADIO_EFFECT)) {
             voiceEngine.radioEffectEnabled = intent.getBooleanExtra(EXTRA_RADIO_EFFECT, true)
         }
+        if (intent.hasExtra(EXTRA_DUCK_GAME)) {
+            voiceEngine.duckGameAudio = intent.getBooleanExtra(EXTRA_DUCK_GAME, true)
+        }
+        if (intent.hasExtra(EXTRA_NOISE_GATE)) {
+            voiceEngine.strongNoiseGate = intent.getBooleanExtra(EXTRA_NOISE_GATE, true)
+        }
         if (intent.hasExtra(EXTRA_ACCENT_COLOR)) {
             accentColor = intent.getIntExtra(EXTRA_ACCENT_COLOR, Color.parseColor("#FF9800"))
         }
@@ -179,7 +184,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         val sizeDp = intent.getIntExtra(EXTRA_OVERLAY_SIZE_DP, 74).coerceIn(48, 120)
         val alpha = intent.getFloatExtra(EXTRA_OVERLAY_ALPHA, 0.90f).coerceIn(0.25f, 1.0f)
         applyOverlayAppearance(sizeDp, alpha)
-        updateModeBadge()
         updateButtonVisuals()
     }
 
@@ -193,8 +197,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             height = px
         }
         val scale = sizeDp / 74f
-        tvPttIcon?.textSize = (24f * scale).coerceIn(16f, 36f)
-        tvPttLabel?.textSize = (10f * scale).coerceIn(8f, 15f)
+        tvPttIcon?.textSize = (22f * scale).coerceIn(15f, 34f)
+        tvPttLabel?.textSize = (10f * scale).coerceIn(8f, 14f)
+        tvOverlayStatus?.textSize = (9f * scale).coerceIn(7f, 12f)
         ov.alpha = alpha
         if (ov.isAttachedToWindow) {
             windowManager.updateViewLayout(ov, layoutParams)
@@ -240,7 +245,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         val subText = if (overlayView != null) {
             "المايك العائم يعمل • ${connectedPeers + 1}"
         } else {
-            "وضع الخلفية (بدون زر عائم) • ${connectedPeers + 1}"
+            "وضع الخلفية • ${connectedPeers + 1}"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -299,57 +304,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         tvPttIcon = ov.findViewById(R.id.tvPttIcon)
         tvPttLabel = ov.findViewById(R.id.tvPttLabel)
         tvOverlayStatus = ov.findViewById(R.id.tvOverlayStatus)
-        btnSwitchMode = ov.findViewById(R.id.btnSwitchMode)
-        btnMuteSpeaker = ov.findViewById(R.id.btnMuteSpeaker)
 
-        val dragBar = ov.findViewById<View>(R.id.dragBar)
         val btnClose = ov.findViewById<View>(R.id.btnOverlayClose)
-
-        var initX = 0
-        var initY = 0
-        var initTouchX = 0f
-        var initTouchY = 0f
-
-        dragBar.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    initX = layoutParams.x
-                    initY = layoutParams.y
-                    initTouchX = event.rawX
-                    initTouchY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    layoutParams.x = initX + (event.rawX - initTouchX).toInt()
-                    layoutParams.y = initY + (event.rawY - initTouchY).toInt()
-                    windowManager.updateViewLayout(ov, layoutParams)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    prefs.edit().putInt("overlay_x", layoutParams.x).putInt("overlay_y", layoutParams.y).apply()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        btnSwitchMode?.setOnClickListener {
-            if (isTransmitting) setTransmitting(false)
-            isToggleMode = !isToggleMode
-            updateModeBadge()
-            updateButtonVisuals()
-        }
-
-        btnMuteSpeaker?.setOnClickListener {
-            voiceEngine.speakerMuted = !voiceEngine.speakerMuted
-            btnMuteSpeaker?.text = if (voiceEngine.speakerMuted) "🔇" else "🔊"
-        }
-
         btnClose.setOnClickListener {
             stopSelf()
         }
 
-        // Easy drag in any direction directly on btnPtt + clean PTT/Toggle handling
         val dragSlopPx = 10f * resources.displayMetrics.density
         var pttInitX = 0
         var pttInitY = 0
@@ -380,7 +340,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     val dy = event.rawY - pttTouchY
                     if (!pttDragging && (dx * dx + dy * dy) > (dragSlopPx * dragSlopPx)) {
                         pttDragging = true
-                        // If user drags in PTT mode right away, stop transmitting so dragging is silent
                         if (!isToggleMode && pttStartedTx) {
                             pttStartedTx = false
                             setTransmitting(false)
@@ -425,7 +384,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         voiceEngine.setTransmitting(active)
 
         if (active) {
-            // Mute background static while TX so hardware AEC cleanly filters out game speaker audio
             soundEngine.setStaticActive(false)
             soundEngine.playMicOpen()
         } else {
@@ -433,11 +391,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             soundEngine.playMicClose()
         }
         updateButtonVisuals()
-    }
-
-    private fun updateModeBadge() {
-        btnSwitchMode?.text = if (isToggleMode) "LOCK" else "PTT"
-        btnSwitchMode?.setTextColor(accentColor)
     }
 
     private fun updateButtonVisuals() {
@@ -515,9 +468,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
         if (!wasReceiving && talking) {
             soundEngine.playMicOpen()
-            soundEngine.setStaticActive(true)
+            if (!isTransmitting) soundEngine.setStaticActive(true)
         } else if (wasReceiving && !talking) {
-            soundEngine.setStaticActive(isTransmitting)
+            soundEngine.setStaticActive(false)
             soundEngine.playMicClose()
         }
         updateButtonVisuals()
@@ -525,7 +478,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     override fun onError(message: String) {
         mainHandler.post {
-            Toast.makeText(this, "خطأ: $message", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
     }
 

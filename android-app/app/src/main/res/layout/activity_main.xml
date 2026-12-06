@@ -17,7 +17,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="20dp">
+            android:padding="18dp">
 
             <!-- Top Header Bar with Menu Button at Top-Right -->
             <LinearLayout
@@ -67,14 +67,29 @@
                     android:textSize="20sp" />
             </LinearLayout>
 
+            <!-- Salawat Banner Inside App -->
+            <TextView
+                android:id="@+id/tvSalawatBanner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="#1E2229"
+                android:gravity="center"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:text="اللهم صلِّ وسلم على نبينا محمد ﷺ"
+                android:textColor="#00E676"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
             <TextView
                 android:id="@+id/tvSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="8dp"
                 android:text="تواصل صوتي فوري فوق جميع الألعاب والتطبيقات"
                 android:textColor="#9E9E9E"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/tvAnnouncement"
@@ -87,245 +102,245 @@
                 android:textSize="12sp"
                 android:visibility="gone" />
 
-            <!-- Nickname -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:text="اسمك (النداء)"
-                android:textColor="#E0E0E0"
-                android:textSize="14sp" />
-
-            <EditText
-                android:id="@+id/etNickname"
-                android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:layout_marginTop="6dp"
-                android:background="#1E2229"
-                android:hint="مثال: أحمد"
-                android:maxLength="16"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:singleLine="true"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#666666" />
-
-            <!-- Room Code (strictly 4 digits) -->
-            <TextView
+            <!-- Connection Card -->
+            <LinearLayout
+                android:id="@+id/cardConnect"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="كود القناة (4 أرقام فقط)"
-                android:textColor="#E0E0E0"
-                android:textSize="14sp" />
+                android:background="#1E2229"
+                android:orientation="vertical"
+                android:padding="14dp">
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="اسمك (يظهر داخل الزر عند كلامك)"
+                    android:textColor="#E0E0E0"
+                    android:textSize="13sp" />
 
                 <EditText
-                    android:id="@+id/etRoomCode"
-                    android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_weight="1"
-                    android:background="#1E2229"
-                    android:digits="0123456789"
-                    android:hint="4829"
-                    android:inputType="number"
-                    android:maxLength="4"
+                    android:id="@+id/etNickname"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="6dp"
+                    android:background="#121417"
+                    android:hint="مثال: أحمد"
+                    android:maxLength="16"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp"
                     android:singleLine="true"
-                    android:textColor="#00E676"
-                    android:textColorHint="#666666"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnGenerateRoom"
-                    android:layout_width="wrap_content"
-                    android:layout_height="46dp"
-                    android:layout_marginStart="6dp"
-                    android:backgroundTint="#2C323D"
-                    android:text="عشوائي"
-                    android:textColor="#FF9800" />
-
-                <Button
-                    android:id="@+id/btnShareRoom"
-                    android:layout_width="wrap_content"
-                    android:layout_height="46dp"
-                    android:layout_marginStart="6dp"
-                    android:backgroundTint="#263238"
-                    android:text="مشاركة 📤"
-                    android:textColor="#00E5FF" />
-            </LinearLayout>
-
-            <!-- Smooth Connect / Disconnect row -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnConnectToggle"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#00C853"
-                    android:text="اتصل بالقناة 🔗"
-                    android:textColor="#121417"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#666666" />
 
                 <TextView
-                    android:id="@+id/tvConnectionStatus"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:text="غير متصل"
-                    android:textColor="#9E9E9E"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    android:layout_marginTop="12dp"
+                    android:text="كود القناة (4 أرقام فقط)"
+                    android:textColor="#E0E0E0"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <EditText
+                        android:id="@+id/etRoomCode"
+                        android:layout_width="0dp"
+                        android:layout_height="46dp"
+                        android:layout_weight="1"
+                        android:background="#121417"
+                        android:digits="0123456789"
+                        android:hint="4829"
+                        android:inputType="number"
+                        android:maxLength="4"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:singleLine="true"
+                        android:textColor="#00E676"
+                        android:textColorHint="#666666"
+                        android:textSize="20sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnGenerateRoom"
+                        android:layout_width="wrap_content"
+                        android:layout_height="46dp"
+                        android:layout_marginStart="6dp"
+                        android:backgroundTint="#2C323D"
+                        android:text="عشوائي"
+                        android:textColor="#FF9800" />
+
+                    <Button
+                        android:id="@+id/btnShareRoom"
+                        android:layout_width="wrap_content"
+                        android:layout_height="46dp"
+                        android:layout_marginStart="6dp"
+                        android:backgroundTint="#263238"
+                        android:text="مشاركة 📤"
+                        android:textColor="#00E5FF" />
+                </LinearLayout>
+
+                <!-- Recent Room Chips -->
+                <LinearLayout
+                    android:id="@+id/recentRoomsRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="الأخيرة:"
+                        android:textColor="#9E9E9E"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnRecent1"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginStart="6dp"
+                        android:backgroundTint="#2A2F3A"
+                        android:paddingStart="10dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="0dp"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/btnRecent2"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginStart="6dp"
+                        android:backgroundTint="#2A2F3A"
+                        android:paddingStart="10dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="0dp"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/btnRecent3"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginStart="6dp"
+                        android:backgroundTint="#2A2F3A"
+                        android:paddingStart="10dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="0dp"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- Connect / Disconnect row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnConnectToggle"
+                        android:layout_width="0dp"
+                        android:layout_height="48dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#00C853"
+                        android:text="اتصل بالقناة 🔗"
+                        android:textColor="#121417"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvConnectionStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:text="غير متصل"
+                        android:textColor="#9E9E9E"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- Mode Selector -->
-            <TextView
+            <!-- Quick Walkie Mode Card -->
+            <LinearLayout
+                android:id="@+id/cardQuickMode"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:text="طريقة عمل زر اللاسلكي"
-                android:textColor="#E0E0E0"
-                android:textSize="14sp" />
+                android:layout_marginTop="12dp"
+                android:background="#1E2229"
+                android:orientation="vertical"
+                android:padding="14dp">
 
-            <RadioGroup
-                android:id="@+id/rgMode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="vertical">
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="طريقة عمل زر اللاسلكي"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
 
-                <RadioButton
-                    android:id="@+id/rbPtt"
+                <RadioGroup
+                    android:id="@+id/rgMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical">
+
+                    <RadioButton
+                        android:id="@+id/rbPtt"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="اضغط واستمر للتحدث (PTT - أرفع إيدي يسكت)"
+                        android:textColor="#FFFFFF" />
+
+                    <RadioButton
+                        android:id="@+id/rbToggle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="ضغطة تفتح المايك وضغطة تقفله (Toggle)"
+                        android:textColor="#FFFFFF" />
+                </RadioGroup>
+
+                <CheckBox
+                    android:id="@+id/cbRadioEffect"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:checked="true"
-                    android:text="اضغط واستمر للتحدث (PTT - أرفع إيدي يسكت)"
-                    android:textColor="#FFFFFF" />
+                    android:text="تأثير صوت اللاسلكي على المتكلم (فلتر راديو)"
+                    android:textColor="#FFCC80" />
 
-                <RadioButton
-                    android:id="@+id/rbToggle"
+                <CheckBox
+                    android:id="@+id/cbDuckGame"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="ضغطة تفتح المايك وضغطة تقفله (Toggle)"
-                    android:textColor="#FFFFFF" />
-            </RadioGroup>
+                    android:checked="true"
+                    android:text="خفض صوت اللعبة تلقائياً عند التحدث (منع التداخل)"
+                    android:textColor="#00E676" />
+            </LinearLayout>
 
-            <!-- Sound & Radio DSP Options -->
-            <CheckBox
-                android:id="@+id/cbRadioEffect"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:checked="true"
-                android:text="تأثير صوت اللاسلكي على المتكلم (فلتر راديو)"
-                android:textColor="#FFCC80" />
-
-            <CheckBox
-                android:id="@+id/cbEffects"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="أصوات فتح وقفل اللاسلكي (Roger Beep)"
-                android:textColor="#E0E0E0" />
-
-            <CheckBox
-                android:id="@+id/cbStatic"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="تشويش اللاسلكي أثناء الكلام"
-                android:textColor="#E0E0E0" />
-
-            <!-- Mic Volume Slider -->
-            <TextView
-                android:id="@+id/tvMicVolume"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="مستوى صوت المايك: 100%"
-                android:textColor="#E0E0E0"
-                android:textSize="13sp" />
-
-            <SeekBar
-                android:id="@+id/sbMicVolume"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="180"
-                android:progress="80" />
-
-            <!-- Static Volume Slider -->
-            <TextView
-                android:id="@+id/tvStaticVolume"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="مستوى صوت التشويش: 35%"
-                android:textColor="#E0E0E0"
-                android:textSize="13sp" />
-
-            <SeekBar
-                android:id="@+id/sbStaticVolume"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="100"
-                android:progress="35" />
-
-            <!-- Overlay Size Slider -->
-            <TextView
-                android:id="@+id/tvOverlaySize"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="حجم الزر العائم: 74"
-                android:textColor="#E0E0E0"
-                android:textSize="13sp" />
-
-            <SeekBar
-                android:id="@+id/sbOverlaySize"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="58"
-                android:progress="22" />
-
-            <!-- Overlay Alpha Slider -->
-            <TextView
-                android:id="@+id/tvOverlayAlpha"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="شفافية الزر العائم: 90%"
-                android:textColor="#E0E0E0"
-                android:textSize="13sp" />
-
-            <SeekBar
-                android:id="@+id/sbOverlayAlpha"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="75"
-                android:progress="65" />
-
-            <!-- Go to Game / Launch Floating Mic -->
+            <!-- Primary Connect & Launch Floating Mic Button -->
             <Button
                 android:id="@+id/btnStartRadio"
                 android:layout_width="match_parent"
                 android:layout_height="54dp"
                 android:layout_marginTop="16dp"
                 android:backgroundTint="#FF9800"
-                android:text="تصغير وإظهار المايك العائم 🎙"
+                android:text="اتصال وإظهار المايك العائم 🎙"
                 android:textColor="#121417"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -343,7 +358,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- Slide-Out Right Menu Drawer -->
+    <!-- Professional Slide-Out Right Menu Drawer -->
     <ScrollView
         android:id="@+id/drawerPanel"
         android:layout_width="290dp"
@@ -356,166 +371,191 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="20dp">
+            android:padding="18dp">
 
-            <ImageView
-                android:layout_width="64dp"
-                android:layout_height="64dp"
-                android:layout_gravity="center_horizontal"
-                android:contentDescription="Mic Game"
-                android:src="@mipmap/ic_launcher" />
-
-            <TextView
-                android:id="@+id/tvDrawerTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:text="Mic Game"
-                android:textColor="#FF9800"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvDrawerVersion"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="الإصدار: 1.0.0"
-                android:textColor="#9E9E9E"
-                android:textSize="12sp" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="16dp"
-                android:layout_marginBottom="16dp"
-                android:background="#2A2F3A" />
-
-            <!-- Check for Updates Button -->
-            <Button
-                android:id="@+id/btnCheckUpdates"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:backgroundTint="#263238"
-                android:text="البحث عن تحديث 🔄"
-                android:textColor="#00E5FF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <!-- Restricted Settings / Overlay Helper Button -->
-            <Button
-                android:id="@+id/btnOverlayHelp"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#2C323D"
-                android:text="إعدادات الزر العائم ⚙"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="18dp"
-                android:layout_marginBottom="14dp"
-                android:background="#2A2F3A" />
-
-            <!-- Accent Color Picker -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="🎨 لون التطبيق والزر"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
+            <!-- Drawer Header -->
             <LinearLayout
+                android:id="@+id/drawerHeaderBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:gravity="center"
-                android:orientation="horizontal">
+                android:background="#1E2229"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:padding="16dp">
 
-                <View
-                    android:id="@+id/colorAmber"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_margin="4dp"
-                    android:background="#FF9800" />
+                <ImageView
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
+                    android:contentDescription="Mic Game"
+                    android:src="@mipmap/ic_launcher" />
 
-                <View
-                    android:id="@+id/colorGreen"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_margin="4dp"
-                    android:background="#00E676" />
+                <TextView
+                    android:id="@+id/tvDrawerTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:text="Mic Game"
+                    android:textColor="#FF9800"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
 
-                <View
-                    android:id="@+id/colorCyan"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_margin="4dp"
-                    android:background="#00E5FF" />
+                <TextView
+                    android:id="@+id/tvDrawerVersion"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="الإصدار 1.0.0"
+                    android:textColor="#9E9E9E"
+                    android:textSize="12sp" />
 
-                <View
-                    android:id="@+id/colorRed"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_margin="4dp"
-                    android:background="#FF5252" />
-
-                <View
-                    android:id="@+id/colorPurple"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_margin="4dp"
-                    android:background="#E040FB" />
-
-                <View
-                    android:id="@+id/colorGold"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_margin="4dp"
-                    android:background="#FFD600" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center"
+                    android:text="اللهم صلِّ وسلم على نبينا محمد ﷺ"
+                    android:textColor="#00E676"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Background Theme Picker -->
-            <TextView
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="10dp"
+                android:background="#2A2F3A" />
+
+            <!-- Professional Menu Rows -->
+            <LinearLayout
+                android:id="@+id/menuSettings"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="🌙 لون الخلفية"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:background="#1E2229"
+                android:orientation="vertical"
+                android:padding="13dp">
 
-            <Button
-                android:id="@+id/bgCarbon"
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="⚙ الإعدادات والمظهر"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="تغيير ألوان التطبيق، الصوت، وحجم الزر"
+                    android:textColor="#9E9E9E"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuCheckUpdates"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:backgroundTint="#1E2229"
-                android:text="كربون داكن"
-                android:textColor="#FFFFFF" />
+                android:background="#1E2229"
+                android:orientation="vertical"
+                android:padding="13dp">
 
-            <Button
-                android:id="@+id/bgMidnight"
-                android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="6dp"
-                android:backgroundTint="#172033"
-                android:text="أزرق ليلي"
-                android:textColor="#82B1FF" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="🔄 البحث عن تحديث"
+                    android:textColor="#00E5FF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/bgAmoled"
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="فحص وجود إصدار أحدث للتطبيق"
+                    android:textColor="#9E9E9E"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuAudioTest"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="6dp"
-                android:backgroundTint="#0A0A0A"
-                android:text="أسود AMOLED"
-                android:textColor="#E0E0E0" />
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="#1E2229"
+                android:orientation="vertical"
+                android:padding="13dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="🎧 تجربة المايك والراديو"
+                    android:textColor="#FFCC80"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="سجل صوتك 2 ثانية وتأكد من السماعة والراديو"
+                    android:textColor="#9E9E9E"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuOverlayHelp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="#1E2229"
+                android:orientation="vertical"
+                android:padding="13dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="🛠 تفعيل الزر العائم"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="حل مشكلة الإعدادات المقيدة في أندرويد"
+                    android:textColor="#9E9E9E"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menuAbout"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="#1E2229"
+                android:orientation="vertical"
+                android:padding="13dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="ℹ عن التطبيق والحقوق"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="تطوير عبدالوهاب محمد • الإصدار 1.0.0"
+                    android:textColor="#9E9E9E"
+                    android:textSize="11sp" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"

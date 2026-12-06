@@ -3,12 +3,15 @@ package com.truckercb.radio
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.util.UUID
@@ -26,15 +29,17 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
+import kotlin.random.Random
 
 /**
  * Low-latency WSS-Relay Walkie-Talkie Voice Engine:
- * - 16 kHz IMA-ADPCM 4-bit (40ms frames)
- * - VOICE_COMMUNICATION + Hardware AEC + NS + Software Noise Gate (blocks game audio leak)
- * - Authentic 3-stage Biquad CB Radio DSP applied on incoming speaker voice
+ * - Unified HiveMQ cluster so all room members hear each other reliably
+ * - 16 kHz IMA-ADPCM 4-bit (40ms frames) with dedicated jitter-buffer thread
+ * - 3-layer Game Audio Rejection: Transient Game Ducking + Hardware AEC + Adaptive Noise Gate
+ * - Pronounced 24dB/oct Cascaded Walkie-Talkie DSP (700-2000Hz + nasal horn + overdrive)
  */
 class VoiceEngine(
-    @Suppress("UNUSED_PARAMETER") context: Context,
+    context: Context,
     private val listener: Listener
 ) {
 
@@ -44,6 +49,8 @@ class VoiceEngine(
         fun onError(message: String)
     }
 
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val sampleRate = 16000
     private val frameSamples = 640 // 40ms per packet (~323 bytes ADPCM)
 
@@ -63,6 +70,7 @@ class VoiceEngine(
     private var myNickname: String = "لاعب"
 
     private val txGeneration = AtomicInteger(0)
+    private val rxGeneration = AtomicInteger(0)
 
     @Volatile
     private var isConnected = false
@@ -76,15 +84,25 @@ class VoiceEngine(
     @Volatile
     var radioEffectEnabled: Boolean = true
     @Volatile
+    var duckGameAudio: Boolean = true
+    @Volatile
+    var strongNoiseGate: Boolean = true
+    @Volatile
     var speakerMuted: Boolean = false
 
-    // Software noise gate state (attenuates low-level background game audio between words)
-    private var gateEnvelope = 0f
+    private var duckFocusRequest: AudioFocusRequest? = null
 
-    // 3-stage Biquad Walkie-Talkie DSP for incoming speaker voice
-    private val rxHp = BiquadFilter.highPass(sampleRate.toDouble(), 520.0, 0.85)
-    private val rxLp = BiquadFilter.lowPass(sampleRate.toDouble(), 2300.0, 0.85)
-    private val rxPeak = BiquadFilter.peaking(sampleRate.toDouble(), 1350.0, 1.4, 8.0)
+    // TX rumble cut & adaptive noise floor
+    private val txHp = BiquadFilter.highPass(sampleRate.toDouble(), 200.0, 0.707)
+    private var gateEnvelope = 0f
+    private var ambientFloor = 0.015f
+
+    // 24 dB/oct Steep Cascaded Walkie-Talkie DSP for unmistakable radio voice
+    private val rxHp1 = BiquadFilter.highPass(sampleRate.toDouble(), 700.0, 0.75)
+    private val rxHp2 = BiquadFilter.highPass(sampleRate.toDouble(), 700.0, 0.75)
+    private val rxLp1 = BiquadFilter.lowPass(sampleRate.toDouble(), 2050.0, 0.75)
+    private val rxLp2 = BiquadFilter.lowPass(sampleRate.toDouble(), 2050.0, 0.75)
+    private val rxPeak = BiquadFilter.peaking(sampleRate.toDouble(), 1250.0, 1.8, 11.0)
 
     private var txThread: Thread? = null
     private var rxThread: Thread? = null
@@ -96,7 +114,7 @@ class VoiceEngine(
         listener = object : MqttWsSignaling.Listener {
             override fun onConnected() {
                 isConnected = true
-                startRxThread()
+                startRxThread(rxGeneration.incrementAndGet())
                 startWatchdog()
                 sendControl(JSONObject().apply {
                     put("type", "hello")
@@ -104,6 +122,10 @@ class VoiceEngine(
                     put("name", myNickname)
                 })
                 notifyState()
+
+                if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                    listener.onError("صوت الهاتف مكتوم — ارفع صوت الوسائط لسماع أصدقائك")
+                }
             }
 
             override fun onControlMessage(payload: String) {
@@ -116,6 +138,7 @@ class VoiceEngine(
 
             override fun onDisconnected(reason: String) {
                 isConnected = false
+                rxGeneration.incrementAndGet()
                 activeTalkers.clear()
                 lastAudioAt.clear()
                 listener.onRemoteTalking("", false)
@@ -156,6 +179,8 @@ class VoiceEngine(
         isTransmitting = talking
         val gen = txGeneration.incrementAndGet()
         if (talking) {
+            if (duckGameAudio) requestGameDuck()
+            ambientFloor = 0.015f
             sendControl(JSONObject().apply {
                 put("type", "ptt")
                 put("from", myPeerId)
@@ -165,6 +190,7 @@ class VoiceEngine(
             startTxLoop(gen)
         } else {
             txThread = null
+            abandonGameDuck()
             sendControl(JSONObject().apply {
                 put("type", "ptt")
                 put("from", myPeerId)
@@ -177,6 +203,7 @@ class VoiceEngine(
     fun disconnect() {
         setTransmitting(false)
         stopWatchdog()
+        rxGeneration.incrementAndGet()
         if (isConnected) {
             sendControl(JSONObject().apply {
                 put("type", "bye")
@@ -199,6 +226,44 @@ class VoiceEngine(
         signaling.release()
         watchdogExecutor.shutdownNow()
         httpClient.dispatcher.executorService.shutdown()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestGameDuck() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                duckFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                audioManager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun abandonGameDuck() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                duckFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                duckFocusRequest = null
+            } else {
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun sendControl(obj: JSONObject) {
@@ -309,9 +374,8 @@ class VoiceEngine(
         watchdogTask = null
     }
 
-    private fun startRxThread() {
-        if (rxThread?.isAlive == true) return
-        rxThread = thread(start = true, name = "MicGame-RX") {
+    private fun startRxThread(myRxGen: Int) {
+        rxThread = thread(start = true, name = "MicGame-RX-$myRxGen") {
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
@@ -337,7 +401,7 @@ class VoiceEngine(
 
             try {
                 track.play()
-                while (isConnected && !released) {
+                while (isConnected && rxGeneration.get() == myRxGen && !released) {
                     val frame = rxQueue.poll()
                     if (frame != null) {
                         if (!speakerMuted) {
@@ -363,13 +427,12 @@ class VoiceEngine(
 
     @SuppressLint("MissingPermission")
     private fun startTxLoop(myGen: Int) {
-        txThread = thread(start = true, name = "MicGame-TX") {
+        txThread = thread(start = true, name = "MicGame-TX-$myGen") {
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            // VOICE_COMMUNICATION enables platform hardware AEC to cancel game speaker audio
             val recorder = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 sampleRate,
@@ -418,20 +481,32 @@ class VoiceEngine(
     }
 
     /**
-     * Applies Mic Gain + Software Noise Gate to suppress ambient game speaker leak.
+     * TX processing: 200 Hz truck-rumble cut + adaptive noise gate to block game speaker bleed.
      */
     private fun processMicPcm(pcm: ShortArray, count: Int) {
         val gain = micGain
         var sumSq = 0.0
         for (i in 0 until count) {
-            val s = pcm[i].toDouble() / 32768.0
-            sumSq += s * s
+            val hp = txHp.process(pcm[i].toFloat() / 32768f)
+            pcm[i] = (hp * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+            sumSq += hp * hp
         }
+
         val rms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
-        // Smooth noise gate: suppress very low background hum (< 0.014) without cutting speech
-        val targetGate = if (rms > 0.014f) 1.0f else 0.12f
-        val step = if (targetGate > gateEnvelope) 0.35f else 0.12f
-        gateEnvelope += (targetGate - gateEnvelope) * step
+        if (strongNoiseGate) {
+            // Track quietest ambient noise floor slowly and gate out speaker bleed below 2.1x floor
+            if (rms < ambientFloor) {
+                ambientFloor = ambientFloor * 0.8f + rms * 0.2f
+            } else {
+                ambientFloor = (ambientFloor * 0.992f + rms * 0.008f).coerceAtMost(0.045f)
+            }
+            val threshold = maxOf(0.022f, ambientFloor * 2.0f)
+            val targetGate = if (rms > threshold) 1.0f else 0.07f
+            val step = if (targetGate > gateEnvelope) 0.45f else 0.14f
+            gateEnvelope += (targetGate - gateEnvelope) * step
+        } else {
+            gateEnvelope = 1.0f
+        }
 
         val totalGain = gain * gateEnvelope
         for (i in 0 until count) {
@@ -443,26 +518,32 @@ class VoiceEngine(
     }
 
     /**
-     * Pronounced Walkie-Talkie / CB Radio DSP on incoming speaker audio:
-     * 520 Hz HPF -> 2300 Hz LPF -> +8 dB @ 1350 Hz nasal horn -> soft overdrive compression.
+     * Unmistakable Walkie-Talkie / CB Radio Voice DSP:
+     * 24dB/oct steep bandpass (700Hz - 2050Hz) + +11dB nasal horn + hard overdrive + radio texture.
      */
     private fun applyWalkieRadioEffect(pcm: ShortArray) {
-        var peak = 0.05f
+        var peak = 0.04f
         for (i in pcm.indices) {
             val a = abs(pcm[i].toFloat() / 32768f)
             if (a > peak) peak = a
         }
-        // Mild AGC so quiet speech hits the radio saturation sweet spot
-        val agc = (0.45f / peak).coerceIn(1.0f, 3.2f)
+        val agc = (0.50f / peak).coerceIn(1.0f, 3.8f)
 
         for (i in pcm.indices) {
             var x = (pcm[i].toFloat() / 32768f) * agc
-            x = rxHp.process(x)
-            x = rxLp.process(x)
+            x = rxHp1.process(x)
+            x = rxHp2.process(x)
+            x = rxLp1.process(x)
+            x = rxLp2.process(x)
             x = rxPeak.process(x)
-            // Classic asymmetric radio speaker overdrive + crisp compression
-            val driven = tanh((x * 2.8f + 0.04f).toDouble()).toFloat() - 0.04f
-            pcm[i] = (driven * 28000f).toInt()
+
+            // Strong walkie-talkie speaker distortion + voice-modulated micro-crackle
+            val driven = tanh((x * 4.5f + 0.06f).toDouble()).toFloat() - 0.06f
+            val grit = driven + (Random.nextFloat() * 2f - 1f) * abs(driven) * 0.08f
+            // Subtle 6-bit transducer quantization texture
+            val crushed = ((grit * 24f).toInt() / 24f) * 0.35f + grit * 0.65f
+
+            pcm[i] = (crushed * 27000f).toInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }
@@ -472,6 +553,105 @@ class VoiceEngine(
         val count = peers.size
         val text = if (isConnected) "متصل: ${count + 1}" else "غير متصل"
         listener.onConnectionState(isConnected, count, text)
+    }
+
+    companion object {
+        /**
+         * Records ~2.2 seconds of mic audio and plays it straight back through the
+         * current radio DSP so a user can test their mic, speaker, and radio voice effect locally.
+         */
+        @SuppressLint("MissingPermission")
+        fun runSelfTest(
+            micGain: Float,
+            radioEffect: Boolean,
+            onDone: () -> Unit
+        ) {
+            thread(start = true, name = "MicGame-SelfTest") {
+                val sr = 16000
+                val totalSamples = sr * 2 // 2 seconds
+                val minIn = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val recorder = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    sr,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minIn, 4096)
+                )
+                val buf = ShortArray(totalSamples)
+                try {
+                    recorder.startRecording()
+                    var read = 0
+                    while (read < totalSamples) {
+                        val r = recorder.read(buf, read, minOf(640, totalSamples - read))
+                        if (r > 0) read += r else break
+                    }
+                    recorder.stop()
+                } catch (_: Throwable) {
+                } finally {
+                    try {
+                        recorder.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                // Apply gain + radio effect if enabled
+                for (i in buf.indices) {
+                    buf[i] = (buf[i].toFloat() * micGain).toInt().coerceIn(-32768, 32767).toShort()
+                }
+                if (radioEffect) {
+                    val hp1 = BiquadFilter.highPass(sr.toDouble(), 700.0, 0.75)
+                    val hp2 = BiquadFilter.highPass(sr.toDouble(), 700.0, 0.75)
+                    val lp1 = BiquadFilter.lowPass(sr.toDouble(), 2050.0, 0.75)
+                    val lp2 = BiquadFilter.lowPass(sr.toDouble(), 2050.0, 0.75)
+                    val peakF = BiquadFilter.peaking(sr.toDouble(), 1250.0, 1.8, 11.0)
+                    var peak = 0.04f
+                    for (s in buf) {
+                        val a = abs(s.toFloat() / 32768f)
+                        if (a > peak) peak = a
+                    }
+                    val agc = (0.50f / peak).coerceIn(1.0f, 3.8f)
+                    for (i in buf.indices) {
+                        var x = (buf[i].toFloat() / 32768f) * agc
+                        x = peakF.process(lp2.process(lp1.process(hp2.process(hp1.process(x)))))
+                        val driven = tanh((x * 4.5f + 0.06f).toDouble()).toFloat() - 0.06f
+                        val grit = driven + (Random.nextFloat() * 2f - 1f) * abs(driven) * 0.08f
+                        buf[i] = (grit * 27000f).toInt().coerceIn(-32768, 32767).toShort()
+                    }
+                }
+
+                val minOut = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(maxOf(minOut, 4096))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                try {
+                    track.play()
+                    track.write(buf, 0, buf.size)
+                    Thread.sleep(2100)
+                } catch (_: Throwable) {
+                } finally {
+                    try {
+                        track.stop()
+                        track.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+                onDone()
+            }
+        }
     }
 
     private class BiquadFilter(

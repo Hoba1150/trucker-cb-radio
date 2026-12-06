@@ -1,82 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:gravity="center_horizontal"
-    android:orientation="vertical"
     android:padding="4dp">
 
-    <!-- Top mini bar: drag handle + status/peer count + mode switch + close -->
-    <LinearLayout
-        android:id="@+id/dragBar"
-        android:layout_width="wrap_content"
-        android:layout_height="24dp"
-        android:background="@drawable/bg_overlay_pill"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingEnd="6dp">
-
-        <TextView
-            android:id="@+id/tvDragHandle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="⠿"
-            android:textColor="#AAAAAA"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/tvOverlayStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
-            android:text="0"
-            android:textColor="#00E676"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnSwitchMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:background="#33FF9800"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:text="PTT"
-            android:textColor="#FF9800"
-            android:textSize="9sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnMuteSpeaker"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
-            android:paddingStart="3dp"
-            android:paddingEnd="3dp"
-            android:text="🔊"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/btnOverlayClose"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
-            android:paddingStart="4dp"
-            android:paddingEnd="2dp"
-            android:text="✕"
-            android:textColor="#FF5252"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Main Walkie-Talkie Button (looks like an in-game truck button) -->
+    <!-- Main circular Walkie-Talkie button (tap/hold to talk, drag in any direction) -->
     <LinearLayout
         android:id="@+id/btnPtt"
         android:layout_width="74dp"
         android:layout_height="74dp"
         android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
         android:background="@drawable/bg_ptt_idle"
         android:gravity="center"
         android:orientation="vertical">
@@ -86,7 +20,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="🎙"
-            android:textSize="24sp" />
+            android:textSize="22sp" />
 
         <TextView
             android:id="@+id/tvPttLabel"
@@ -100,6 +34,28 @@
             android:textColor="#FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvOverlayStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="1"
+            android:textColor="#00E676"
+            android:textSize="9sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-</LinearLayout>
+    <!-- Single small unobtrusive X button at top-right corner -->
+    <TextView
+        android:id="@+id/btnOverlayClose"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_gravity="top|end"
+        android:background="@drawable/bg_overlay_pill"
+        android:gravity="center"
+        android:text="✕"
+        android:textColor="#FF5252"
+        android:textSize="10sp"
+        android:textStyle="bold" />
+
+</FrameLayout>
