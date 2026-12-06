@@ -33,6 +33,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         const val ACTION_STATE_CHANGED = "com.truckercb.radio.STATE_CHANGED"
         const val ACTION_UPDATE_SETTINGS = "com.truckercb.radio.UPDATE_SETTINGS"
         const val ACTION_TOGGLE_MIC = "com.truckercb.radio.TOGGLE_MIC"
+        const val ACTION_STOP_SERVICE = "com.truckercb.radio.STOP_SERVICE"
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_STATUS_TEXT = "status_text"
 
@@ -109,6 +110,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 updateNotification()
             }
             return START_STICKY
+        }
+
+        if (intent.action == ACTION_STOP_SERVICE) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (overlayView == null && Settings.canDrawOverlays(this)) {
@@ -220,10 +226,14 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID,
+                "mic_game_silent",
                 "Mic Game",
-                NotificationManager.IMPORTANCE_LOW
-            )
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
 
@@ -234,28 +244,37 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             PendingIntent.FLAG_IMMUTABLE
         )
 
-        val toggleMicIntent = PendingIntent.getService(
+        val stopIntent = PendingIntent.getService(
             this,
-            1,
-            Intent(this, WalkieOverlayService::class.java).apply { action = ACTION_TOGGLE_MIC },
+            2,
+            Intent(this, WalkieOverlayService::class.java).apply { action = ACTION_STOP_SERVICE },
             PendingIntent.FLAG_IMMUTABLE
         )
 
-        val micActionLabel = if (isTransmitting) "إيقاف المايك 🔇" else "فتح المايك 🎙"
-        val subText = if (overlayView != null) {
-            "المايك العائم يعمل • ${connectedPeers + 1}"
-        } else {
-            "وضع الخلفية • ${connectedPeers + 1}"
-        }
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Mic Game • قناة $currentRoomCode")
-            .setContentText(subText)
+        val builder = NotificationCompat.Builder(this, "mic_game_silent")
+            .setContentTitle("Mic Game • $currentRoomCode")
+            .setContentText("متصل: ${connectedPeers + 1}")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openAppIntent)
-            .addAction(android.R.drawable.ic_btn_speak_now, micActionLabel, toggleMicIntent)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setSilent(true)
+            .setShowWhen(false)
             .setOngoing(true)
-            .build()
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "فصل", stopIntent)
+
+        if (overlayView == null) {
+            val toggleMicIntent = PendingIntent.getService(
+                this,
+                1,
+                Intent(this, WalkieOverlayService::class.java).apply { action = ACTION_TOGGLE_MIC },
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            val micLabel = if (isTransmitting) "إيقاف المايك" else "فتح المايك"
+            builder.addAction(android.R.drawable.ic_btn_speak_now, micLabel, toggleMicIntent)
+        }
+
+        return builder.build()
     }
 
     private fun startForegroundCompat() {
@@ -484,6 +503,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
         isRunning = false
         lastConnected = false
         lastStatusText = "غير متصل"
