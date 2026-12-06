@@ -1,6 +1,7 @@
 package com.truckercb.radio
 
 import android.content.Context
+import android.media.AudioFormat
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.webrtc.AudioSource
@@ -14,10 +15,15 @@ import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.audio.AudioRecordDataCallback
 import org.webrtc.audio.JavaAudioDeviceModule
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.tanh
 
 /**
  * Ultra-lightweight WebRTC P2P Mesh voice engine tuned for minimal data usage:
@@ -51,6 +57,17 @@ class VoiceEngine(
     private val myPeerId: String = UUID.randomUUID().toString().replace("-", "").take(10)
     private var myNickname: String = "سائق"
     private var isConnected = false
+
+    @Volatile
+    var micGain: Float = 1.0f
+
+    @Volatile
+    var radioEffectEnabled: Boolean = true
+
+    // IIR filter state for CB radio bandpass (350 Hz - 3000 Hz)
+    private var hpPrevIn = 0f
+    private var hpPrevOut = 0f
+    private var lpPrevOut = 0f
 
     private val iceServers = listOf(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
@@ -90,6 +107,17 @@ class VoiceEngine(
         val audioDeviceModule = JavaAudioDeviceModule.builder(appContext)
             .setUseHardwareAcousticEchoCanceler(true)
             .setUseHardwareNoiseSuppressor(true)
+            .setAudioRecordDataCallback(object : AudioRecordDataCallback {
+                override fun onAudioDataRecorded(
+                    audioFormat: Int,
+                    channelCount: Int,
+                    sampleRate: Int,
+                    audioBuffer: ByteBuffer
+                ) {
+                    if (audioFormat != AudioFormat.ENCODING_PCM_16BIT) return
+                    processMicPcm(audioBuffer, sampleRate)
+                }
+            })
             .createAudioDeviceModule()
 
         peerConnectionFactory = PeerConnectionFactory.builder()
@@ -318,6 +346,47 @@ class VoiceEngine(
         val count = peers.size
         val text = if (isConnected) "متصل (${count + 1} سائق)" else "غير متصل"
         listener.onConnectionState(isConnected, count, text)
+    }
+
+    private fun processMicPcm(buffer: ByteBuffer, sampleRate: Int) {
+        val gain = micGain
+        val applyRadio = radioEffectEnabled
+        if (!applyRadio && gain == 1.0f) return
+
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+        val totalShorts = buffer.remaining() / 2
+        val sr = sampleRate.coerceAtLeast(8000).toFloat()
+
+        // High-pass ~350 Hz, Low-pass ~3000 Hz coefficients
+        val dt = 1f / sr
+        val rcHp = 1f / (2f * PI.toFloat() * 350f)
+        val alphaHp = rcHp / (rcHp + dt)
+        val rcLp = 1f / (2f * PI.toFloat() * 3000f)
+        val alphaLp = dt / (rcLp + dt)
+
+        val basePos = buffer.position()
+        for (i in 0 until totalShorts) {
+            val byteIdx = basePos + i * 2
+            val raw = buffer.getShort(byteIdx).toFloat() / 32768f
+            var s = raw * gain
+
+            if (applyRadio) {
+                val hp = alphaHp * (hpPrevOut + s - hpPrevIn)
+                hpPrevIn = s
+                hpPrevOut = hp
+
+                val lp = lpPrevOut + alphaLp * (hp - lpPrevOut)
+                lpPrevOut = lp
+
+                // Subtle CB radio speaker saturation + presence boost
+                s = tanh((lp * 2.1f).toDouble()).toFloat() * 0.85f
+            }
+
+            val outShort = (s * 32767f).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+            buffer.putShort(byteIdx, outShort)
+        }
     }
 
     private fun tuneOpusLowBitrate(sdp: String): String {

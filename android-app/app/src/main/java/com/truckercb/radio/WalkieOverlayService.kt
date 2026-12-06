@@ -32,6 +32,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         const val EXTRA_TOGGLE_MODE = "toggle_mode"
         const val EXTRA_EFFECTS = "effects"
         const val EXTRA_STATIC = "static_noise"
+        const val EXTRA_STATIC_VOL = "static_vol"
+        const val EXTRA_MIC_GAIN = "mic_gain"
+        const val EXTRA_RADIO_EFFECT = "radio_effect"
+        const val EXTRA_OVERLAY_SIZE_DP = "overlay_size_dp"
+        const val EXTRA_OVERLAY_ALPHA = "overlay_alpha"
 
         private const val CHANNEL_ID = "trucker_cb_channel"
         private const val NOTIF_ID = 1001
@@ -75,6 +80,13 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         isToggleMode = intent.getBooleanExtra(EXTRA_TOGGLE_MODE, false)
         soundEngine.effectsEnabled = intent.getBooleanExtra(EXTRA_EFFECTS, true)
         soundEngine.staticEnabled = intent.getBooleanExtra(EXTRA_STATIC, true)
+        soundEngine.staticVolume = intent.getFloatExtra(EXTRA_STATIC_VOL, 0.35f)
+        voiceEngine.micGain = intent.getFloatExtra(EXTRA_MIC_GAIN, 1.0f)
+        voiceEngine.radioEffectEnabled = intent.getBooleanExtra(EXTRA_RADIO_EFFECT, true)
+
+        val sizeDp = intent.getIntExtra(EXTRA_OVERLAY_SIZE_DP, 74).coerceIn(48, 120)
+        val alpha = intent.getFloatExtra(EXTRA_OVERLAY_ALPHA, 0.90f).coerceIn(0.25f, 1.0f)
+        applyOverlayAppearance(sizeDp, alpha)
 
         startForegroundCompat(roomCode)
         updateModeBadge()
@@ -84,11 +96,25 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         return START_STICKY
     }
 
+    private fun applyOverlayAppearance(sizeDp: Int, alpha: Float) {
+        val density = resources.displayMetrics.density
+        val px = (sizeDp * density).toInt()
+        btnPtt.layoutParams = btnPtt.layoutParams.apply {
+            width = px
+            height = px
+        }
+        val scale = sizeDp / 74f
+        tvPttIcon.textSize = (24f * scale).coerceIn(16f, 36f)
+        tvPttLabel.textSize = (10f * scale).coerceIn(8f, 15f)
+        overlayView.alpha = alpha
+        windowManager.updateViewLayout(overlayView, layoutParams)
+    }
+
     private fun startForegroundCompat(roomCode: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Trucker CB Radio",
+                "mic game",
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -102,7 +128,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Trucker CB • قناة $roomCode")
+            .setContentTitle("mic game • قناة $roomCode")
             .setContentText("اللاسلكي يعمل فوق اللعبة")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openAppIntent)

@@ -11,6 +11,8 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.RadioButton
+import android.widget.SeekBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -24,8 +26,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etNickname: EditText
     private lateinit var etRoomCode: EditText
     private lateinit var rbToggle: RadioButton
+    private lateinit var cbRadioEffect: CheckBox
     private lateinit var cbEffects: CheckBox
     private lateinit var cbStatic: CheckBox
+
+    private lateinit var sbMicVolume: SeekBar
+    private lateinit var sbStaticVolume: SeekBar
+    private lateinit var sbOverlaySize: SeekBar
+    private lateinit var sbOverlayAlpha: SeekBar
+
+    private lateinit var tvMicVolume: TextView
+    private lateinit var tvStaticVolume: TextView
+    private lateinit var tvOverlaySize: TextView
+    private lateinit var tvOverlayAlpha: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,15 +47,33 @@ class MainActivity : AppCompatActivity() {
         etNickname = findViewById(R.id.etNickname)
         etRoomCode = findViewById(R.id.etRoomCode)
         rbToggle = findViewById(R.id.rbToggle)
+        cbRadioEffect = findViewById(R.id.cbRadioEffect)
         cbEffects = findViewById(R.id.cbEffects)
         cbStatic = findViewById(R.id.cbStatic)
+
+        sbMicVolume = findViewById(R.id.sbMicVolume)
+        sbStaticVolume = findViewById(R.id.sbStaticVolume)
+        sbOverlaySize = findViewById(R.id.sbOverlaySize)
+        sbOverlayAlpha = findViewById(R.id.sbOverlayAlpha)
+
+        tvMicVolume = findViewById(R.id.tvMicVolume)
+        tvStaticVolume = findViewById(R.id.tvStaticVolume)
+        tvOverlaySize = findViewById(R.id.tvOverlaySize)
+        tvOverlayAlpha = findViewById(R.id.tvOverlayAlpha)
 
         etNickname.setText(prefs.getString("nickname", "سائق 1"))
         etRoomCode.setText(prefs.getString("room", "4829"))
         rbToggle.isChecked = prefs.getBoolean("toggle_mode", false)
+        cbRadioEffect.isChecked = prefs.getBoolean("radio_effect", true)
         cbEffects.isChecked = prefs.getBoolean("effects", true)
         cbStatic.isChecked = prefs.getBoolean("static", true)
 
+        sbMicVolume.progress = prefs.getInt("mic_vol_prog", 80) // 20..200%
+        sbStaticVolume.progress = prefs.getInt("static_vol_prog", 35) // 0..100%
+        sbOverlaySize.progress = prefs.getInt("size_prog", 22) // 52..110dp
+        sbOverlayAlpha.progress = prefs.getInt("alpha_prog", 65) // 25..100%
+
+        setupSeekBars()
         AppUpdater(this).checkForUpdates()
 
         findViewById<Button>(R.id.btnGenerateRoom).setOnClickListener {
@@ -58,6 +89,29 @@ class MainActivity : AppCompatActivity() {
             stopService(Intent(this, WalkieOverlayService::class.java))
             Toast.makeText(this, "تم إيقاف اللاسلكي", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun setupSeekBars() {
+        fun refreshLabels() {
+            tvMicVolume.text = "مستوى صوت المايك: ${sbMicVolume.progress + 20}%"
+            tvStaticVolume.text = "مستوى صوت التشويش: ${sbStaticVolume.progress}%"
+            tvOverlaySize.text = "حجم الزر العائم: ${sbOverlaySize.progress + 52}"
+            tvOverlayAlpha.text = "شفافية الزر العائم: ${sbOverlayAlpha.progress + 25}%"
+        }
+        refreshLabels()
+
+        val listener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                refreshLabels()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        }
+
+        sbMicVolume.setOnSeekBarChangeListener(listener)
+        sbStaticVolume.setOnSeekBarChangeListener(listener)
+        sbOverlaySize.setOnSeekBarChangeListener(listener)
+        sbOverlayAlpha.setOnSeekBarChangeListener(listener)
     }
 
     private fun startRadioIfPermitted() {
@@ -95,20 +149,35 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val micGain = (sbMicVolume.progress + 20) / 100f
+        val staticVol = sbStaticVolume.progress / 100f
+        val sizeDp = sbOverlaySize.progress + 52
+        val alpha = (sbOverlayAlpha.progress + 25) / 100f
+
         prefs.edit()
             .putString("nickname", nickname)
             .putString("room", roomCode)
             .putBoolean("toggle_mode", rbToggle.isChecked)
+            .putBoolean("radio_effect", cbRadioEffect.isChecked)
             .putBoolean("effects", cbEffects.isChecked)
             .putBoolean("static", cbStatic.isChecked)
+            .putInt("mic_vol_prog", sbMicVolume.progress)
+            .putInt("static_vol_prog", sbStaticVolume.progress)
+            .putInt("size_prog", sbOverlaySize.progress)
+            .putInt("alpha_prog", sbOverlayAlpha.progress)
             .apply()
 
         val serviceIntent = Intent(this, WalkieOverlayService::class.java).apply {
             putExtra(WalkieOverlayService.EXTRA_ROOM_CODE, roomCode)
             putExtra(WalkieOverlayService.EXTRA_NICKNAME, nickname)
             putExtra(WalkieOverlayService.EXTRA_TOGGLE_MODE, rbToggle.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_RADIO_EFFECT, cbRadioEffect.isChecked)
             putExtra(WalkieOverlayService.EXTRA_EFFECTS, cbEffects.isChecked)
             putExtra(WalkieOverlayService.EXTRA_STATIC, cbStatic.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_STATIC_VOL, staticVol)
+            putExtra(WalkieOverlayService.EXTRA_MIC_GAIN, micGain)
+            putExtra(WalkieOverlayService.EXTRA_OVERLAY_SIZE_DP, sizeDp)
+            putExtra(WalkieOverlayService.EXTRA_OVERLAY_ALPHA, alpha)
         }
 
         ContextCompat.startForegroundService(this, serviceIntent)

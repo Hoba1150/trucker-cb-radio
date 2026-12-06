@@ -14,16 +14,16 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="🚛 لاسلكي السائقين (Trucker CB)"
+            android:text="🎙 mic game"
             android:textColor="#FF9800"
-            android:textSize="22sp"
+            android:textSize="24sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="تواصل صوتي خفيف جداً فوق لعبة Truckers of Europe 3"
+            android:text="لاسلكي خفيف فوق لعبة Truckers of Europe 3"
             android:textColor="#9E9E9E"
             android:textSize="13sp" />
 
@@ -31,7 +31,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="16dp"
             android:text="اسمك (النداء)"
             android:textColor="#E0E0E0"
             android:textSize="14sp" />
@@ -39,7 +39,7 @@
         <EditText
             android:id="@+id/etNickname"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_marginTop="6dp"
             android:background="#1E2229"
             android:hint="مثال: أحمد"
@@ -54,7 +54,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="12dp"
             android:text="كود القناة (شارك الكود مع أصدقائك)"
             android:textColor="#E0E0E0"
             android:textSize="14sp" />
@@ -68,7 +68,7 @@
             <EditText
                 android:id="@+id/etRoomCode"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:background="#1E2229"
                 android:hint="مثال: 4829"
@@ -85,7 +85,7 @@
             <Button
                 android:id="@+id/btnGenerateRoom"
                 android:layout_width="wrap_content"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:layout_marginStart="8dp"
                 android:backgroundTint="#2C323D"
                 android:text="كود عشوائي"
@@ -96,7 +96,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="14dp"
             android:text="طريقة عمل زر اللاسلكي"
             android:textColor="#E0E0E0"
             android:textSize="14sp" />
@@ -105,7 +105,7 @@
             android:id="@+id/rgMode"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="4dp"
             android:orientation="vertical">
 
             <RadioButton
@@ -124,12 +124,20 @@
                 android:textColor="#FFFFFF" />
         </RadioGroup>
 
-        <!-- Sound switches -->
+        <!-- Sound & Radio DSP Options -->
+        <CheckBox
+            android:id="@+id/cbRadioEffect"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:checked="true"
+            android:text="تأثير صوت اللاسلكي على المتكلم (فلتر راديو)"
+            android:textColor="#FFCC80" />
+
         <CheckBox
             android:id="@+id/cbEffects"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
             android:checked="true"
             android:text="أصوات فتح وقفل اللاسلكي (Roger Beep)"
             android:textColor="#E0E0E0" />
@@ -139,15 +147,83 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:checked="true"
-            android:text="تشويش اللاسلكي الخفيف أثناء الكلام"
+            android:text="تشويش اللاسلكي أثناء الكلام"
             android:textColor="#E0E0E0" />
+
+        <!-- Mic Volume Slider -->
+        <TextView
+            android:id="@+id/tvMicVolume"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="مستوى صوت المايك: 100%"
+            android:textColor="#E0E0E0"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/sbMicVolume"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="180"
+            android:progress="80" />
+
+        <!-- Static Volume Slider -->
+        <TextView
+            android:id="@+id/tvStaticVolume"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="مستوى صوت التشويش: 35%"
+            android:textColor="#E0E0E0"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/sbStaticVolume"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="100"
+            android:progress="35" />
+
+        <!-- Overlay Size Slider -->
+        <TextView
+            android:id="@+id/tvOverlaySize"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="حجم الزر العائم: 74"
+            android:textColor="#E0E0E0"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/sbOverlaySize"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="58"
+            android:progress="22" />
+
+        <!-- Overlay Alpha Slider -->
+        <TextView
+            android:id="@+id/tvOverlayAlpha"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="شفافية الزر العائم: 90%"
+            android:textColor="#E0E0E0"
+            android:textSize="13sp" />
+
+        <SeekBar
+            android:id="@+id/sbOverlayAlpha"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="75"
+            android:progress="65" />
 
         <!-- Start / Stop Buttons -->
         <Button
             android:id="@+id/btnStartRadio"
             android:layout_width="match_parent"
             android:layout_height="54dp"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:backgroundTint="#FF9800"
             android:text="تشغيل اللاسلكي فوق اللعبة 🎙"
             android:textColor="#121417"
@@ -166,8 +242,8 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="استهلاك البيانات: ~1.8 إلى 7 ميجا/ساعة فقط (Opus 14kbps + 0 استهلاك عند الصمت)."
+            android:layout_marginTop="14dp"
+            android:text="استهلاك البيانات: ~1.8 إلى 7 ميجا/ساعة فقط (0 عند الصمت) • مجاني للأبد."
             android:textColor="#80CBC4"
             android:textSize="12sp" />
 
