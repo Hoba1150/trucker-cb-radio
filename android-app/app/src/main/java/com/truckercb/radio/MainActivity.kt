@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var currentAccentColor: Int = Color.parseColor("#FF9800")
     private var currentBgColor: Int = Color.parseColor("#121417")
     private var currentSurfaceColor: Int = Color.parseColor("#1E2229")
+    private var lastAutoUpdateCheckMs: Long = 0L
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -123,7 +124,6 @@ class MainActivity : AppCompatActivity() {
         setupDrawerMenu(versionName)
         setupLiveControls()
         refreshRecentRooms()
-        AppUpdater(this).checkForUpdates(manualCheck = false)
 
         btnOpenMenu.setOnClickListener {
             drawerLayout.openDrawer(Gravity.RIGHT)
@@ -175,6 +175,12 @@ class MainActivity : AppCompatActivity() {
         currentBgColor = prefs.getInt("bg_color", Color.parseColor("#121417"))
         currentSurfaceColor = prefs.getInt("surface_color", Color.parseColor("#1E2229"))
         applyThemeColors()
+
+        val now = System.currentTimeMillis()
+        if (now - lastAutoUpdateCheckMs > 120_000L) {
+            lastAutoUpdateCheckMs = now
+            AppUpdater(this).checkForUpdates(manualCheck = false)
+        }
     }
 
     @SuppressLint("RtlHardcoded")

@@ -29,12 +29,12 @@ class AppUpdater(private val activity: Activity) {
         private const val VERSION_JSON_URL =
             "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/version.json"
         private const val DEFAULT_APK_URL =
-            "https://github.com/Hoba1150/trucker-cb-radio/raw/main/server/updates/TruckerCB.apk"
+            "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/TruckerCB.apk"
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
     fun checkForUpdates(manualCheck: Boolean = false) {
@@ -43,7 +43,11 @@ class AppUpdater(private val activity: Activity) {
                 Toast.makeText(activity, "جاري البحث عن تحديث...", Toast.LENGTH_SHORT).show()
             }
         }
-        val request = Request.Builder().url(VERSION_JSON_URL).build()
+        val urlWithBust = "$VERSION_JSON_URL?t=${System.currentTimeMillis()}"
+        val request = Request.Builder()
+            .url(urlWithBust)
+            .header("Cache-Control", "no-cache")
+            .build()
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
