@@ -1,0 +1,12 @@
+{
+  "name": "trucker-cb-signaling",
+  "version": "1.0.0",
+  "description": "Ultra-lightweight WebRTC signaling server for Trucker CB Radio",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

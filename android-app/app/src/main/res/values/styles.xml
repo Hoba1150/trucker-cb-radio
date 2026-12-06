@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.TruckerCB" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#FF9800</item>
+        <item name="colorPrimaryDark">#121417</item>
+        <item name="colorAccent">#00E676</item>
+        <item name="android:windowBackground">#121417</item>
+        <item name="android:statusBarColor">#121417</item>
+    </style>
+</resources>

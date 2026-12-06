@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#121417"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="🚛 لاسلكي السائقين (Trucker CB)"
+            android:textColor="#FF9800"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="تواصل صوتي خفيف جداً فوق لعبة Truckers of Europe 3"
+            android:textColor="#9E9E9E"
+            android:textSize="13sp" />
+
+        <!-- Nickname -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="اسمك (النداء)"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <EditText
+            android:id="@+id/etNickname"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:background="#1E2229"
+            android:hint="مثال: أحمد"
+            android:maxLength="16"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#666666" />
+
+        <!-- Room Code -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="كود القناة (شارك الكود مع أصدقائك)"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etRoomCode"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="#1E2229"
+                android:hint="مثال: 4829"
+                android:inputType="textCapCharacters"
+                android:maxLength="10"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="#00E676"
+                android:textColorHint="#666666"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnGenerateRoom"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="#2C323D"
+                android:text="كود عشوائي"
+                android:textColor="#FF9800" />
+        </LinearLayout>
+
+        <!-- Server URL -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="رابط سيرفر الربط (WebSocket)"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <EditText
+            android:id="@+id/etServerUrl"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:background="#1E2229"
+            android:hint="ws://192.168.1.10:8080 أو wss://..."
+            android:inputType="textUri"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="#B0BEC5"
+            android:textColorHint="#666666"
+            android:textSize="13sp" />
+
+        <!-- Mode Selector -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="طريقة عمل زر اللاسلكي"
+            android:textColor="#E0E0E0"
+            android:textSize="14sp" />
+
+        <RadioGroup
+            android:id="@+id/rgMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="vertical">
+
+            <RadioButton
+                android:id="@+id/rbPtt"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="اضغط واستمر للتحدث (PTT - أرفع إيدي يسكت)"
+                android:textColor="#FFFFFF" />
+
+            <RadioButton
+                android:id="@+id/rbToggle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="ضغطة تفتح المايك وضغطة تقفله (Toggle)"
+                android:textColor="#FFFFFF" />
+        </RadioGroup>
+
+        <!-- Sound switches -->
+        <CheckBox
+            android:id="@+id/cbEffects"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:checked="true"
+            android:text="أصوات فتح وقفل اللاسلكي (Roger Beep)"
+            android:textColor="#E0E0E0" />
+
+        <CheckBox
+            android:id="@+id/cbStatic"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="تشويش اللاسلكي الخفيف أثناء الكلام"
+            android:textColor="#E0E0E0" />
+
+        <!-- Start / Stop Buttons -->
+        <Button
+            android:id="@+id/btnStartRadio"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:layout_marginTop="20dp"
+            android:backgroundTint="#FF9800"
+            android:text="تشغيل اللاسلكي فوق اللعبة 🎙"
+            android:textColor="#121417"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnStopRadio"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#2C1D1D"
+            android:text="إيقاف اللاسلكي"
+            android:textColor="#FF5252" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="استهلاك البيانات: ~1.8 إلى 7 ميجا/ساعة فقط (Opus 14kbps + 0 استهلاك عند الصمت)."
+            android:textColor="#80CBC4"
+            android:textSize="12sp" />
+
+    </LinearLayout>
+</ScrollView>

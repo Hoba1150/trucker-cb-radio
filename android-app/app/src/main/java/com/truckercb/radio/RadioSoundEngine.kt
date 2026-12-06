@@ -1,0 +1,211 @@
+package com.truckercb.radio
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import kotlin.concurrent.thread
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * Procedural CB Walkie-Talkie sound synthesizer.
+ * Generates zero-latency PTT open chirp, Roger Beep close sound,
+ * and subtle background radio static without external audio assets.
+ */
+class RadioSoundEngine {
+
+    private val sampleRate = 22050
+    private val openPcm: ShortArray = buildOpenSquelchPcm()
+    private val closePcm: ShortArray = buildCloseRogerBeepPcm()
+
+    @Volatile
+    var effectsEnabled: Boolean = true
+
+    @Volatile
+    var staticEnabled: Boolean = true
+
+    @Volatile
+    private var staticActive: Boolean = false
+    private var staticThread: Thread? = null
+
+    fun playMicOpen() {
+        if (!effectsEnabled) return
+        playOnce(openPcm, volume = 0.55f)
+    }
+
+    fun playMicClose() {
+        if (!effectsEnabled) return
+        playOnce(closePcm, volume = 0.50f)
+    }
+
+    fun setStaticActive(active: Boolean) {
+        if (!staticEnabled || !effectsEnabled) {
+            stopStaticLoop()
+            return
+        }
+        if (active == staticActive) return
+        if (active) {
+            startStaticLoop()
+        } else {
+            stopStaticLoop()
+        }
+    }
+
+    fun release() {
+        stopStaticLoop()
+    }
+
+    private fun startStaticLoop() {
+        if (staticActive) return
+        staticActive = true
+        staticThread = thread(start = true, name = "CB-Static") {
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val bufSize = maxOf(minBuf, sampleRate / 10 * 2)
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufSize)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+
+            val chunk = ShortArray(1024)
+            var lastSample = 0f
+            try {
+                track.setVolume(0.08f)
+                track.play()
+                while (staticActive && staticEnabled && effectsEnabled) {
+                    for (i in chunk.indices) {
+                        // Soft low-pass filtered noise for warm CB radio static
+                        val white = Random.nextFloat() * 2f - 1f
+                        lastSample = lastSample * 0.65f + white * 0.35f
+                        val crackle = if (Random.nextInt(900) == 0) 0.7f else 1.0f
+                        chunk[i] = (lastSample * crackle * 11000f).toInt()
+                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                            .toShort()
+                    }
+                    track.write(chunk, 0, chunk.size)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    track.stop()
+                    track.release()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun stopStaticLoop() {
+        staticActive = false
+        staticThread?.interrupt()
+        staticThread = null
+    }
+
+    private fun playOnce(pcm: ShortArray, volume: Float) {
+        thread(start = true, name = "CB-SFX") {
+            val byteCount = pcm.size * 2
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(byteCount)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+
+            try {
+                track.write(pcm, 0, pcm.size)
+                track.setVolume(volume)
+                track.play()
+                val durationMs = (pcm.size * 1000L) / sampleRate + 30L
+                Thread.sleep(durationMs)
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    track.stop()
+                    track.release()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun buildOpenSquelchPcm(): ShortArray {
+        // 30ms squelch burst + 35ms crisp 1850Hz click/chirp
+        val totalSamples = (sampleRate * 0.065).toInt()
+        val squelchEnd = (sampleRate * 0.030).toInt()
+        val out = ShortArray(totalSamples)
+        var lp = 0f
+        for (i in 0 until totalSamples) {
+            val env = if (i < squelchEnd) {
+                0.7f
+            } else {
+                val t = (i - squelchEnd).toFloat() / (totalSamples - squelchEnd)
+                1f - t
+            }
+            val s = if (i < squelchEnd) {
+                val n = Random.nextFloat() * 2f - 1f
+                lp = lp * 0.4f + n * 0.6f
+                lp * 0.8f
+            } else {
+                val phase = 2.0 * PI * 1850.0 * i / sampleRate
+                sin(phase).toFloat() * 0.9f
+            }
+            out[i] = (s * env * 22000f).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun buildCloseRogerBeepPcm(): ShortArray {
+        // Classic 2-tone Roger Beep (1350Hz 45ms + 1750Hz 55ms) + 45ms squelch tail
+        val t1End = (sampleRate * 0.045).toInt()
+        val t2End = (sampleRate * 0.100).toInt()
+        val totalSamples = (sampleRate * 0.145).toInt()
+        val out = ShortArray(totalSamples)
+        var lp = 0f
+        for (i in 0 until totalSamples) {
+            val s = when {
+                i < t1End -> {
+                    sin(2.0 * PI * 1350.0 * i / sampleRate).toFloat() * 0.85f
+                }
+                i < t2End -> {
+                    sin(2.0 * PI * 1750.0 * i / sampleRate).toFloat() * 0.85f
+                }
+                else -> {
+                    val tailProgress = (i - t2End).toFloat() / (totalSamples - t2End)
+                    val n = Random.nextFloat() * 2f - 1f
+                    lp = lp * 0.5f + n * 0.5f
+                    lp * (1f - tailProgress) * 0.9f
+                }
+            }
+            out[i] = (s * 20000f).toInt().toShort()
+        }
+        return out
+    }
+}
