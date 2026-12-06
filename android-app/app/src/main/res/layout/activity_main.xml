@@ -14,16 +14,17 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="🎙 mic game"
+            android:text="🎙 Mic Game"
             android:textColor="#FF9800"
             android:textSize="24sp"
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/tvSubtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="لاسلكي خفيف فوق لعبة Truckers of Europe 3"
+            android:text="تواصل صوتي فوري فوق جميع الألعاب والتطبيقات"
             android:textColor="#9E9E9E"
             android:textSize="13sp" />
 
@@ -225,7 +226,7 @@
             android:layout_height="54dp"
             android:layout_marginTop="18dp"
             android:backgroundTint="#FF9800"
-            android:text="تشغيل اللاسلكي فوق اللعبة 🎙"
+            android:text="تشغيل المايك العائم 🎙"
             android:textColor="#121417"
             android:textSize="16sp"
             android:textStyle="bold" />

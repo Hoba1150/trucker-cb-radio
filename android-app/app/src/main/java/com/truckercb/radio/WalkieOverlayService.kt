@@ -8,7 +8,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -114,7 +116,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "mic game",
+                "Mic Game",
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -128,8 +130,8 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("mic game • قناة $roomCode")
-            .setContentText("اللاسلكي يعمل فوق اللعبة")
+            .setContentTitle("Mic Game • قناة $roomCode")
+            .setContentText("المايك العائم يعمل في الخلفية")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
@@ -261,9 +263,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     tvPttLabel.text = if (isToggleMode) "مفتوح" else "تتكلم"
                 }
                 isReceiving -> {
-                    btnPtt.setBackgroundResource(R.drawable.bg_ptt_rx)
+                    btnPtt.background = createSpeakerDrawable(currentSpeaker)
                     tvPttIcon.text = "🔊"
-                    tvPttLabel.text = currentSpeaker.take(8).ifEmpty { "استقبال" }
+                    tvPttLabel.text = currentSpeaker.ifEmpty { "استقبال" }
                 }
                 else -> {
                     btnPtt.setBackgroundResource(R.drawable.bg_ptt_idle)
@@ -271,6 +273,30 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     tvPttLabel.text = if (isToggleMode) "فتح" else "تحدث"
                 }
             }
+        }
+    }
+
+    private fun createSpeakerDrawable(name: String): GradientDrawable {
+        val palette = intArrayOf(
+            Color.parseColor("#00E5FF"), // Cyan
+            Color.parseColor("#FFD600"), // Gold
+            Color.parseColor("#FF4081"), // Pink
+            Color.parseColor("#E040FB"), // Purple
+            Color.parseColor("#76FF03"), // Lime
+            Color.parseColor("#FF6D00")  // Deep Orange
+        )
+        val strokeColor = palette[kotlin.math.abs(name.hashCode()) % palette.size]
+        val fillColor = Color.argb(
+            230,
+            (Color.red(strokeColor) * 0.25f).toInt(),
+            (Color.green(strokeColor) * 0.25f).toInt(),
+            (Color.blue(strokeColor) * 0.25f).toInt()
+        )
+        val strokePx = (3f * resources.displayMetrics.density).toInt()
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fillColor)
+            setStroke(strokePx, strokeColor)
         }
     }
 

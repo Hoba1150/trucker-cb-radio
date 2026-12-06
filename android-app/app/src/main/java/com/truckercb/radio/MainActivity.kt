@@ -63,6 +63,11 @@ class MainActivity : AppCompatActivity() {
 
         etNickname.setText(prefs.getString("nickname", "سائق 1"))
         etRoomCode.setText(prefs.getString("room", "4829"))
+
+        val remoteSubtitle = prefs.getString("remote_subtitle", "").orEmpty()
+        if (remoteSubtitle.isNotBlank()) {
+            findViewById<TextView>(R.id.tvSubtitle).text = remoteSubtitle
+        }
         rbToggle.isChecked = prefs.getBoolean("toggle_mode", false)
         cbRadioEffect.isChecked = prefs.getBoolean("radio_effect", true)
         cbEffects.isChecked = prefs.getBoolean("effects", true)

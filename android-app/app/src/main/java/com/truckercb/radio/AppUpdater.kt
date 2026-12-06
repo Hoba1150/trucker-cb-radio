@@ -61,6 +61,15 @@ class AppUpdater(private val activity: Activity) {
                     val apkUrl = if (rawApk.startsWith("http")) rawApk else DEFAULT_APK_URL
                     val notes = json.optString("notes", "")
 
+                    // Apply live Remote Config immediately without rebuilding APK
+                    json.optJSONObject("config")?.let { cfg ->
+                        val prefs = activity.getSharedPreferences("trucker_cb_prefs", Activity.MODE_PRIVATE)
+                        prefs.edit()
+                            .putString("remote_subtitle", cfg.optString("subtitle", ""))
+                            .putString("remote_announcement", cfg.optString("announcement", ""))
+                            .apply()
+                    }
+
                     if (remoteCode > getCurrentVersionCode()) {
                         activity.runOnUiThread {
                             if (!activity.isFinishing) {
