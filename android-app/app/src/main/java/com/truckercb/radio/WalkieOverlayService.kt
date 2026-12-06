@@ -87,6 +87,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var isConnected = false
     private var accentColor: Int = Color.parseColor("#FF9800")
 
+    @Volatile
+    private var isDestroying = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -113,6 +116,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
 
         if (intent.action == ACTION_STOP_SERVICE) {
+            isDestroying = true
             stopSelf()
             return START_NOT_STICKY
         }
@@ -291,6 +295,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     }
 
     private fun updateNotification() {
+        if (isDestroying) return
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
     }
 
@@ -326,6 +331,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
         val btnClose = ov.findViewById<View>(R.id.btnOverlayClose)
         btnClose.setOnClickListener {
+            isDestroying = true
             stopSelf()
         }
 
@@ -457,6 +463,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     }
 
     override fun onConnectionState(connected: Boolean, peerCount: Int, statusText: String) {
+        if (isDestroying) return
         isConnected = connected
         connectedPeers = peerCount
         lastConnected = connected
@@ -467,12 +474,13 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             putExtra(EXTRA_STATUS_TEXT, statusText)
         })
         updateButtonVisuals()
-        if (currentRoomCode.isNotEmpty()) {
+        if (currentRoomCode.isNotEmpty() && !isDestroying) {
             updateNotification()
         }
     }
 
     override fun onRemoteTalking(peerName: String, talking: Boolean) {
+        if (isDestroying) return
         val wasReceiving = isReceiving
         isReceiving = talking
         currentSpeaker = peerName
@@ -488,18 +496,47 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     }
 
     override fun onError(message: String) {
+        if (isDestroying) return
         mainHandler.post {
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        isDestroying = true
         super.onTaskRemoved(rootIntent)
         stopSelf()
     }
 
     override fun onDestroy() {
+        isDestroying = true
+        isRunning = false
+        lastConnected = false
+        lastStatusText = "غير متصل"
         super.onDestroy()
+
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_CONNECTED, false)
+            putExtra(EXTRA_STATUS_TEXT, "غير متصل")
+        })
+
+        overlayView?.let {
+            if (it.isAttachedToWindow) {
+                windowManager.removeView(it)
+            }
+        }
+        overlayView = null
+
+        voiceEngine.release()
+        soundEngine.release()
+
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+        }
+
+        // Remove foreground state and cancel any notifications AFTER voiceEngine.release()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -507,28 +544,10 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             stopForeground(true)
         }
         try {
-            getSystemService(NotificationManager::class.java).cancelAll()
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.cancel(NOTIF_ID)
+            nm.cancelAll()
         } catch (_: Throwable) {
         }
-        isRunning = false
-        lastConnected = false
-        lastStatusText = "غير متصل"
-        sendBroadcast(Intent(ACTION_STATE_CHANGED).apply {
-            setPackage(packageName)
-            putExtra(EXTRA_CONNECTED, false)
-            putExtra(EXTRA_STATUS_TEXT, "غير متصل")
-        })
-        try {
-            wakeLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Throwable) {
-        }
-        overlayView?.let {
-            if (it.isAttachedToWindow) {
-                windowManager.removeView(it)
-            }
-        }
-        overlayView = null
-        voiceEngine.release()
-        soundEngine.release()
     }
 }
