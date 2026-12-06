@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import okhttp3.OkHttpClient
 import org.json.JSONObject
@@ -19,13 +20,18 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
  * Low-latency WSS-Relay Walkie-Talkie Voice Engine:
- * - 16 kHz IMA-ADPCM 4-bit (40ms frames, 25 pkt/s, ~8 KB/s while talking, 0 B/s when silent)
- * - Dedicated jitter-buffer playback thread (no blocking on network thread)
- * - Talker watchdog auto-clears stuck RX indicators within 550ms
+ * - 16 kHz IMA-ADPCM 4-bit (40ms frames)
+ * - VOICE_COMMUNICATION + Hardware AEC + NS + Software Noise Gate (blocks game audio leak)
+ * - Authentic 3-stage Biquad CB Radio DSP applied on incoming speaker voice
  */
 class VoiceEngine(
     @Suppress("UNUSED_PARAMETER") context: Context,
@@ -72,9 +78,13 @@ class VoiceEngine(
     @Volatile
     var speakerMuted: Boolean = false
 
-    private var hpPrevIn = 0f
-    private var hpPrevOut = 0f
-    private var lpPrevOut = 0f
+    // Software noise gate state (attenuates low-level background game audio between words)
+    private var gateEnvelope = 0f
+
+    // 3-stage Biquad Walkie-Talkie DSP for incoming speaker voice
+    private val rxHp = BiquadFilter.highPass(sampleRate.toDouble(), 520.0, 0.85)
+    private val rxLp = BiquadFilter.lowPass(sampleRate.toDouble(), 2300.0, 0.85)
+    private val rxPeak = BiquadFilter.peaking(sampleRate.toDouble(), 1350.0, 1.4, 8.0)
 
     private var txThread: Thread? = null
     private var rxThread: Thread? = null
@@ -267,7 +277,6 @@ class VoiceEngine(
 
         val pcm = ImaAdpcmCodec.decode(packet, 10, packet.size - 10)
         if (pcm.isNotEmpty()) {
-            // Cap jitter queue to 5 frames (~200ms) so latency never accumulates
             while (rxQueue.size >= 5) {
                 rxQueue.poll()
             }
@@ -332,6 +341,9 @@ class VoiceEngine(
                     val frame = rxQueue.poll()
                     if (frame != null) {
                         if (!speakerMuted) {
+                            if (radioEffectEnabled) {
+                                applyWalkieRadioEffect(frame)
+                            }
                             track.write(frame, 0, frame.size)
                         }
                     } else {
@@ -357,13 +369,17 @@ class VoiceEngine(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
+            // VOICE_COMMUNICATION enables platform hardware AEC to cancel game speaker audio
             val recorder = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(minBuf, frameSamples * 4)
             )
+            val aec = if (AcousticEchoCanceler.isAvailable()) {
+                AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
+            } else null
             val ns = if (NoiseSuppressor.isAvailable()) {
                 NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
             } else null
@@ -391,6 +407,7 @@ class VoiceEngine(
             } catch (_: Throwable) {
             } finally {
                 try {
+                    aec?.release()
                     ns?.release()
                     recorder.stop()
                     recorder.release()
@@ -400,30 +417,52 @@ class VoiceEngine(
         }
     }
 
+    /**
+     * Applies Mic Gain + Software Noise Gate to suppress ambient game speaker leak.
+     */
     private fun processMicPcm(pcm: ShortArray, count: Int) {
         val gain = micGain
-        val applyRadio = radioEffectEnabled
-        if (!applyRadio && gain == 1.0f) return
-
-        val dt = 1f / sampleRate
-        val rcHp = 1f / (2f * PI.toFloat() * 350f)
-        val alphaHp = rcHp / (rcHp + dt)
-        val rcLp = 1f / (2f * PI.toFloat() * 3000f)
-        val alphaLp = dt / (rcLp + dt)
-
+        var sumSq = 0.0
         for (i in 0 until count) {
-            var s = (pcm[i].toFloat() / 32768f) * gain
-            if (applyRadio) {
-                val hp = alphaHp * (hpPrevOut + s - hpPrevIn)
-                hpPrevIn = s
-                hpPrevOut = hp
+            val s = pcm[i].toDouble() / 32768.0
+            sumSq += s * s
+        }
+        val rms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
+        // Smooth noise gate: suppress very low background hum (< 0.014) without cutting speech
+        val targetGate = if (rms > 0.014f) 1.0f else 0.12f
+        val step = if (targetGate > gateEnvelope) 0.35f else 0.12f
+        gateEnvelope += (targetGate - gateEnvelope) * step
 
-                val lp = lpPrevOut + alphaLp * (hp - lpPrevOut)
-                lpPrevOut = lp
+        val totalGain = gain * gateEnvelope
+        for (i in 0 until count) {
+            val out = (pcm[i].toFloat() * totalGain).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+            pcm[i] = out
+        }
+    }
 
-                s = tanh((lp * 2.1f).toDouble()).toFloat() * 0.85f
-            }
-            pcm[i] = (s * 32767f).toInt()
+    /**
+     * Pronounced Walkie-Talkie / CB Radio DSP on incoming speaker audio:
+     * 520 Hz HPF -> 2300 Hz LPF -> +8 dB @ 1350 Hz nasal horn -> soft overdrive compression.
+     */
+    private fun applyWalkieRadioEffect(pcm: ShortArray) {
+        var peak = 0.05f
+        for (i in pcm.indices) {
+            val a = abs(pcm[i].toFloat() / 32768f)
+            if (a > peak) peak = a
+        }
+        // Mild AGC so quiet speech hits the radio saturation sweet spot
+        val agc = (0.45f / peak).coerceIn(1.0f, 3.2f)
+
+        for (i in pcm.indices) {
+            var x = (pcm[i].toFloat() / 32768f) * agc
+            x = rxHp.process(x)
+            x = rxLp.process(x)
+            x = rxPeak.process(x)
+            // Classic asymmetric radio speaker overdrive + crisp compression
+            val driven = tanh((x * 2.8f + 0.04f).toDouble()).toFloat() - 0.04f
+            pcm[i] = (driven * 28000f).toInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }
@@ -433,5 +472,73 @@ class VoiceEngine(
         val count = peers.size
         val text = if (isConnected) "متصل: ${count + 1}" else "غير متصل"
         listener.onConnectionState(isConnected, count, text)
+    }
+
+    private class BiquadFilter(
+        private val b0: Double,
+        private val b1: Double,
+        private val b2: Double,
+        private val a1: Double,
+        private val a2: Double
+    ) {
+        private var x1 = 0.0
+        private var x2 = 0.0
+        private var y1 = 0.0
+        private var y2 = 0.0
+
+        fun process(input: Float): Float {
+            val x0 = input.toDouble()
+            val y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1
+            x1 = x0
+            y2 = y1
+            y1 = y0
+            return y0.toFloat()
+        }
+
+        companion object {
+            fun highPass(fs: Double, freq: Double, q: Double): BiquadFilter {
+                val w0 = 2.0 * PI * freq / fs
+                val alpha = sin(w0) / (2.0 * q)
+                val cosW0 = cos(w0)
+                val a0 = 1.0 + alpha
+                return BiquadFilter(
+                    b0 = ((1.0 + cosW0) / 2.0) / a0,
+                    b1 = (-(1.0 + cosW0)) / a0,
+                    b2 = ((1.0 + cosW0) / 2.0) / a0,
+                    a1 = (-2.0 * cosW0) / a0,
+                    a2 = (1.0 - alpha) / a0
+                )
+            }
+
+            fun lowPass(fs: Double, freq: Double, q: Double): BiquadFilter {
+                val w0 = 2.0 * PI * freq / fs
+                val alpha = sin(w0) / (2.0 * q)
+                val cosW0 = cos(w0)
+                val a0 = 1.0 + alpha
+                return BiquadFilter(
+                    b0 = ((1.0 - cosW0) / 2.0) / a0,
+                    b1 = (1.0 - cosW0) / a0,
+                    b2 = ((1.0 - cosW0) / 2.0) / a0,
+                    a1 = (-2.0 * cosW0) / a0,
+                    a2 = (1.0 - alpha) / a0
+                )
+            }
+
+            fun peaking(fs: Double, freq: Double, q: Double, gainDb: Double): BiquadFilter {
+                val a = 10.0.pow(gainDb / 40.0)
+                val w0 = 2.0 * PI * freq / fs
+                val alpha = sin(w0) / (2.0 * q)
+                val cosW0 = cos(w0)
+                val a0 = 1.0 + alpha / a
+                return BiquadFilter(
+                    b0 = (1.0 + alpha * a) / a0,
+                    b1 = (-2.0 * cosW0) / a0,
+                    b2 = (1.0 - alpha * a) / a0,
+                    a1 = (-2.0 * cosW0) / a0,
+                    a2 = (1.0 - alpha / a) / a0
+                )
+            }
+        }
     }
 }

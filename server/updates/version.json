@@ -1,8 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6.0",
+  "versionCode": 8,
+  "versionName": "1.0.0",
   "apkUrl": "https://github.com/Hoba1150/trucker-cb-radio/raw/main/server/updates/TruckerCB.apk",
-  "notes": "Mic Game v1.6.0: تحريك الزر العائم بسهولة بالسحب مباشرة في أي اتجاه + دليل حل مشكلة الإعدادات المقيدة مع وضع الخلفية البديل + زيادة مدة شاشة البداية",
+  "notes": "Mic Game 1.0.0: عزل صوت اللعبة عن المايك (AEC + Noise Gate) + تأثير راديو واضح جداً + قائمة جانبية للبحث عن تحديث وتغيير ألوان التطبيق",
   "config": {
     "subtitle": "تواصل صوتي فوري فوق جميع الألعاب والتطبيقات",
     "announcement": ""

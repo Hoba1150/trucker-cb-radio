@@ -37,17 +37,33 @@ class AppUpdater(private val activity: Activity) {
         .readTimeout(45, TimeUnit.SECONDS)
         .build()
 
-    fun checkForUpdates() {
+    fun checkForUpdates(manualCheck: Boolean = false) {
+        if (manualCheck) {
+            activity.runOnUiThread {
+                Toast.makeText(activity, "جاري البحث عن تحديث...", Toast.LENGTH_SHORT).show()
+            }
+        }
         val request = Request.Builder().url(VERSION_JSON_URL).build()
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                // Silent ignore when offline
+                if (manualCheck) {
+                    activity.runOnUiThread {
+                        Toast.makeText(activity, "تعذر الاتصال للتحقق من التحديثات", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    if (!it.isSuccessful) return
+                    if (!it.isSuccessful) {
+                        if (manualCheck) {
+                            activity.runOnUiThread {
+                                Toast.makeText(activity, "تعذر جلب بيانات التحديث", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        return
+                    }
                     val body = it.body?.string() ?: return
                     val json = try {
                         JSONObject(body)
@@ -76,10 +92,31 @@ class AppUpdater(private val activity: Activity) {
                                 showUpdateDialog(remoteName, notes, apkUrl)
                             }
                         }
+                    } else if (manualCheck) {
+                        activity.runOnUiThread {
+                            Toast.makeText(
+                                activity,
+                                "أنت تستخدم أحدث إصدار (${getCurrentVersionName()})",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
             }
         })
+    }
+
+    private fun getCurrentVersionName(): String {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.packageManager.getPackageInfo(
+                activity.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            activity.packageManager.getPackageInfo(activity.packageName, 0)
+        }
+        return info.versionName ?: "1.0.0"
     }
 
     private fun showUpdateDialog(versionName: String, notes: String, apkUrl: String) {

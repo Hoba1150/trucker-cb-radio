@@ -53,6 +53,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         const val EXTRA_RADIO_EFFECT = "radio_effect"
         const val EXTRA_OVERLAY_SIZE_DP = "overlay_size_dp"
         const val EXTRA_OVERLAY_ALPHA = "overlay_alpha"
+        const val EXTRA_ACCENT_COLOR = "accent_color"
 
         private const val CHANNEL_ID = "trucker_cb_channel"
         private const val NOTIF_ID = 1001
@@ -83,6 +84,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var currentSpeaker = ""
     private var connectedPeers = 0
     private var isConnected = false
+    private var accentColor: Int = Color.parseColor("#FF9800")
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -169,6 +171,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
         if (intent.hasExtra(EXTRA_RADIO_EFFECT)) {
             voiceEngine.radioEffectEnabled = intent.getBooleanExtra(EXTRA_RADIO_EFFECT, true)
+        }
+        if (intent.hasExtra(EXTRA_ACCENT_COLOR)) {
+            accentColor = intent.getIntExtra(EXTRA_ACCENT_COLOR, Color.parseColor("#FF9800"))
         }
 
         val sizeDp = intent.getIntExtra(EXTRA_OVERLAY_SIZE_DP, 74).coerceIn(48, 120)
@@ -417,12 +422,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private fun setTransmitting(active: Boolean) {
         if (isTransmitting == active) return
         isTransmitting = active
-        soundEngine.ducked = active
         voiceEngine.setTransmitting(active)
 
         if (active) {
+            // Mute background static while TX so hardware AEC cleanly filters out game speaker audio
+            soundEngine.setStaticActive(false)
             soundEngine.playMicOpen()
-            soundEngine.setStaticActive(true)
         } else {
             soundEngine.setStaticActive(isReceiving)
             soundEngine.playMicClose()
@@ -432,6 +437,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     private fun updateModeBadge() {
         btnSwitchMode?.text = if (isToggleMode) "LOCK" else "PTT"
+        btnSwitchMode?.setTextColor(accentColor)
     }
 
     private fun updateButtonVisuals() {
@@ -449,7 +455,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     tvPttLabel?.text = currentSpeaker.ifEmpty { "..." }
                 }
                 else -> {
-                    btnPtt?.setBackgroundResource(R.drawable.bg_ptt_idle)
+                    val strokePx = (3f * resources.displayMetrics.density).toInt()
+                    btnPtt?.background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#CC1E2229"))
+                        setStroke(strokePx, accentColor)
+                    }
                     tvPttIcon?.text = "🎙"
                     tvPttLabel?.text = if (isToggleMode) "فتح" else "تحدث"
                 }

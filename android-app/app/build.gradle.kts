@@ -11,8 +11,8 @@ android {
         applicationId = "com.truckercb.radio"
         minSdk = 24
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.0.0"
     }
 
     buildTypes {
