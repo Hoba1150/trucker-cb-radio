@@ -13,8 +13,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Minimal, zero-dependency MQTT 3.1.1 over WebSocket (WSS) signaling transport.
- * Uses free public MQTT brokers so no personal server or credit card is ever needed.
+ * Minimal MQTT 3.1.1 over WebSocket (WSS) transport supporting both
+ * JSON control messages and binary voice frames over public brokers.
  */
 class MqttWsSignaling(
     private val httpClient: OkHttpClient,
@@ -26,24 +26,27 @@ class MqttWsSignaling(
 ) {
     interface Listener {
         fun onConnected()
-        fun onMessage(payload: String)
+        fun onControlMessage(payload: String)
+        fun onAudioMessage(payload: ByteArray)
         fun onDisconnected(reason: String)
     }
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var pingTask: ScheduledFuture<*>? = null
     private var webSocket: WebSocket? = null
-    private var topic: String = ""
+    private var ctrlTopic: String = ""
+    private var audioTopic: String = ""
     private var clientId: String = ""
     private var willPayload: String = ""
     private var brokerIndex = 0
     @Volatile
     private var closedByUser = false
 
-    fun connect(roomTopic: String, peerId: String, lwtPayload: String) {
+    fun connect(roomPrefix: String, peerId: String, lwtPayload: String) {
         closedByUser = false
-        topic = roomTopic
-        clientId = "tcb_$peerId"
+        ctrlTopic = "$roomPrefix/ctrl"
+        audioTopic = "$roomPrefix/aud"
+        clientId = "mg_$peerId"
         willPayload = lwtPayload
         brokerIndex = 0
         connectNextBroker()
@@ -52,7 +55,7 @@ class MqttWsSignaling(
     private fun connectNextBroker() {
         if (closedByUser) return
         if (brokerIndex >= brokers.size) {
-            listener.onDisconnected("تعذر الاتصال بشبكة الربط المجانية")
+            listener.onDisconnected("تعذر الاتصال بشبكة الربط")
             return
         }
         val url = brokers[brokerIndex++]
@@ -63,7 +66,7 @@ class MqttWsSignaling(
 
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(buildConnectPacket(clientId, topic, willPayload).toByteString())
+                webSocket.send(buildConnectPacket(clientId, ctrlTopic, willPayload).toByteString())
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -86,16 +89,21 @@ class MqttWsSignaling(
         })
     }
 
-    fun publish(payload: String) {
-        if (topic.isEmpty()) return
-        webSocket?.send(buildPublishPacket(topic, payload).toByteString())
+    fun publishControl(payload: String) {
+        if (ctrlTopic.isEmpty()) return
+        webSocket?.send(buildPublishPacket(ctrlTopic, payload.toByteArray(Charsets.UTF_8)).toByteString())
+    }
+
+    fun publishAudio(payload: ByteArray) {
+        if (audioTopic.isEmpty()) return
+        webSocket?.send(buildPublishPacket(audioTopic, payload).toByteString())
     }
 
     fun disconnect() {
         closedByUser = true
         stopPing()
         try {
-            webSocket?.send(byteArrayOf(0xE0.toByte(), 0x00).toByteString()) // DISCONNECT
+            webSocket?.send(byteArrayOf(0xE0.toByte(), 0x00).toByteString())
             webSocket?.close(1000, "bye")
         } catch (_: Throwable) {
         }
@@ -142,7 +150,7 @@ class MqttWsSignaling(
             when (packetType) {
                 0x20 -> { // CONNACK
                     if (remainingLen >= 2 && data[idx + 1].toInt() == 0) {
-                        webSocket?.send(buildSubscribePacket(1, topic).toByteString())
+                        webSocket?.send(buildSubscribePacket(1, listOf(ctrlTopic, audioTopic)).toByteString())
                         startPing()
                     }
                 }
@@ -153,12 +161,17 @@ class MqttWsSignaling(
                     val qos = (header ushr 1) and 0x03
                     if (remainingLen >= 2) {
                         val topicLen = ((data[idx].toInt() and 0xFF) shl 8) or (data[idx + 1].toInt() and 0xFF)
-                        var pos = idx + 2 + topicLen
+                        val topicStart = idx + 2
+                        var pos = topicStart + topicLen
                         if (qos > 0) pos += 2
                         val payloadLen = (idx + remainingLen) - pos
                         if (payloadLen > 0 && pos >= idx && pos + payloadLen <= data.size) {
-                            val text = String(data, pos, payloadLen, Charsets.UTF_8)
-                            listener.onMessage(text)
+                            val msgTopic = String(data, topicStart, topicLen, Charsets.UTF_8)
+                            if (msgTopic == audioTopic) {
+                                listener.onAudioMessage(data.copyOfRange(pos, pos + payloadLen))
+                            } else {
+                                listener.onControlMessage(String(data, pos, payloadLen, Charsets.UTF_8))
+                            }
                         }
                     }
                 }
@@ -169,31 +182,32 @@ class MqttWsSignaling(
 
     private fun buildConnectPacket(clientId: String, willTopic: String, willMsg: String): ByteArray {
         val body = ByteArrayOutputStream()
-        // Protocol Name: MQTT
         writeUtf8(body, "MQTT")
-        body.write(4) // Level 3.1.1
-        body.write(0x06) // CleanSession (0x02) + WillFlag (0x04)
+        body.write(4)
+        body.write(0x06)
         body.write(0x00)
-        body.write(0x28) // KeepAlive 40s
+        body.write(0x28)
         writeUtf8(body, clientId)
         writeUtf8(body, willTopic)
         writeUtf8(body, willMsg)
         return wrapPacket(0x10, body.toByteArray())
     }
 
-    private fun buildSubscribePacket(packetId: Int, topicFilter: String): ByteArray {
+    private fun buildSubscribePacket(packetId: Int, topics: List<String>): ByteArray {
         val body = ByteArrayOutputStream()
         body.write((packetId ushr 8) and 0xFF)
         body.write(packetId and 0xFF)
-        writeUtf8(body, topicFilter)
-        body.write(0x00) // QoS 0
+        for (t in topics) {
+            writeUtf8(body, t)
+            body.write(0x00)
+        }
         return wrapPacket(0x82, body.toByteArray())
     }
 
-    private fun buildPublishPacket(topicName: String, payload: String): ByteArray {
+    private fun buildPublishPacket(topicName: String, payload: ByteArray): ByteArray {
         val body = ByteArrayOutputStream()
         writeUtf8(body, topicName)
-        body.write(payload.toByteArray(Charsets.UTF_8))
+        body.write(payload)
         return wrapPacket(0x30, body.toByteArray())
     }
 

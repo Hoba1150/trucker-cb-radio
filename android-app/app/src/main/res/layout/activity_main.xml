@@ -72,9 +72,10 @@
                 android:layout_height="46dp"
                 android:layout_weight="1"
                 android:background="#1E2229"
-                android:hint="مثال: 4829"
-                android:inputType="textCapCharacters"
-                android:maxLength="10"
+                android:digits="0123456789"
+                android:hint="4 أرقام (مثال: 4829)"
+                android:inputType="number"
+                android:maxLength="4"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
                 android:singleLine="true"
@@ -91,6 +92,36 @@
                 android:backgroundTint="#2C323D"
                 android:text="كود عشوائي"
                 android:textColor="#FF9800" />
+        </LinearLayout>
+
+        <!-- Explicit Connect / Disconnect row right below room code -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnConnectToggle"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:backgroundTint="#00C853"
+                android:text="اتصل بالقناة 🔗"
+                android:textColor="#121417"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvConnectionStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="غير متصل"
+                android:textColor="#9E9E9E"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Mode Selector -->

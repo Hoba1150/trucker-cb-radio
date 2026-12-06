@@ -1,8 +1,13 @@
 package com.truckercb.radio
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +30,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var etNickname: EditText
     private lateinit var etRoomCode: EditText
+    private lateinit var btnConnectToggle: Button
+    private lateinit var tvConnectionStatus: TextView
     private lateinit var rbToggle: RadioButton
     private lateinit var cbRadioEffect: CheckBox
     private lateinit var cbEffects: CheckBox
@@ -40,12 +47,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvOverlaySize: TextView
     private lateinit var tvOverlayAlpha: TextView
 
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val connected = intent?.getBooleanExtra(WalkieOverlayService.EXTRA_CONNECTED, false) ?: false
+            val statusText = intent?.getStringExtra(WalkieOverlayService.EXTRA_STATUS_TEXT) ?: "غير متصل"
+            updateConnectionUi(WalkieOverlayService.isRunning && connected, statusText)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         etNickname = findViewById(R.id.etNickname)
         etRoomCode = findViewById(R.id.etRoomCode)
+        btnConnectToggle = findViewById(R.id.btnConnectToggle)
+        tvConnectionStatus = findViewById(R.id.tvConnectionStatus)
         rbToggle = findViewById(R.id.rbToggle)
         cbRadioEffect = findViewById(R.id.cbRadioEffect)
         cbEffects = findViewById(R.id.cbEffects)
@@ -62,7 +79,8 @@ class MainActivity : AppCompatActivity() {
         tvOverlayAlpha = findViewById(R.id.tvOverlayAlpha)
 
         etNickname.setText(prefs.getString("nickname", "سائق 1"))
-        etRoomCode.setText(prefs.getString("room", "4829"))
+        val savedRoom = prefs.getString("room", "4829") ?: "4829"
+        etRoomCode.setText(savedRoom.filter { it.isDigit() }.take(4).padStart(4, '0'))
 
         val remoteSubtitle = prefs.getString("remote_subtitle", "").orEmpty()
         if (remoteSubtitle.isNotBlank()) {
@@ -73,26 +91,66 @@ class MainActivity : AppCompatActivity() {
         cbEffects.isChecked = prefs.getBoolean("effects", true)
         cbStatic.isChecked = prefs.getBoolean("static", true)
 
-        sbMicVolume.progress = prefs.getInt("mic_vol_prog", 80) // 20..200%
-        sbStaticVolume.progress = prefs.getInt("static_vol_prog", 35) // 0..100%
-        sbOverlaySize.progress = prefs.getInt("size_prog", 22) // 52..110dp
-        sbOverlayAlpha.progress = prefs.getInt("alpha_prog", 65) // 25..100%
+        sbMicVolume.progress = prefs.getInt("mic_vol_prog", 80)
+        sbStaticVolume.progress = prefs.getInt("static_vol_prog", 35)
+        sbOverlaySize.progress = prefs.getInt("size_prog", 22)
+        sbOverlayAlpha.progress = prefs.getInt("alpha_prog", 65)
 
         setupSeekBars()
         AppUpdater(this).checkForUpdates()
 
         findViewById<Button>(R.id.btnGenerateRoom).setOnClickListener {
-            val code = Random.nextInt(1000, 9999).toString()
+            val code = Random.nextInt(1000, 10000).toString()
             etRoomCode.setText(code)
         }
 
+        btnConnectToggle.setOnClickListener {
+            if (WalkieOverlayService.isRunning) {
+                stopService(Intent(this, WalkieOverlayService::class.java))
+                updateConnectionUi(false, "غير متصل")
+            } else {
+                startRadioIfPermitted(minimizeApp = false)
+            }
+        }
+
         findViewById<Button>(R.id.btnStartRadio).setOnClickListener {
-            startRadioIfPermitted()
+            startRadioIfPermitted(minimizeApp = true)
         }
 
         findViewById<Button>(R.id.btnStopRadio).setOnClickListener {
             stopService(Intent(this, WalkieOverlayService::class.java))
-            Toast.makeText(this, "تم إيقاف اللاسلكي", Toast.LENGTH_SHORT).show()
+            updateConnectionUi(false, "غير متصل")
+            Toast.makeText(this, "تم إيقاف المايك العائم", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(WalkieOverlayService.ACTION_STATE_CHANGED)
+        ContextCompat.registerReceiver(this, stateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        updateConnectionUi(
+            WalkieOverlayService.isRunning && WalkieOverlayService.lastConnected,
+            if (WalkieOverlayService.isRunning) WalkieOverlayService.lastStatusText else "غير متصل"
+        )
+    }
+
+    override fun onStop() {
+        super.onStop()
+        unregisterReceiver(stateReceiver)
+    }
+
+    private fun updateConnectionUi(connected: Boolean, statusText: String) {
+        tvConnectionStatus.text = statusText
+        if (WalkieOverlayService.isRunning) {
+            btnConnectToggle.text = "فصل الاتصال ✖"
+            btnConnectToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FF5252"))
+            tvConnectionStatus.setTextColor(
+                Color.parseColor(if (connected) "#00E676" else "#FFCC80")
+            )
+        } else {
+            btnConnectToggle.text = "اتصل بالقناة 🔗"
+            btnConnectToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#00C853"))
+            tvConnectionStatus.setTextColor(Color.parseColor("#9E9E9E"))
         }
     }
 
@@ -119,7 +177,7 @@ class MainActivity : AppCompatActivity() {
         sbOverlayAlpha.setOnSeekBarChangeListener(listener)
     }
 
-    private fun startRadioIfPermitted() {
+    private fun startRadioIfPermitted(minimizeApp: Boolean) {
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(
                 this,
@@ -147,10 +205,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         val nickname = etNickname.text.toString().trim().ifEmpty { "سائق" }
-        val roomCode = etRoomCode.text.toString().trim().uppercase()
+        val roomCode = etRoomCode.text.toString().trim()
 
-        if (roomCode.isEmpty()) {
-            Toast.makeText(this, "أدخل كود القناة", Toast.LENGTH_SHORT).show()
+        if (roomCode.length != 4 || !roomCode.all { it.isDigit() }) {
+            Toast.makeText(this, "كود القناة يجب أن يكون 4 أرقام بالضبط", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -186,7 +244,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         ContextCompat.startForegroundService(this, serviceIntent)
-        moveTaskToBack(true)
+        updateConnectionUi(false, "جاري الاتصال...")
+        if (minimizeApp) {
+            moveTaskToBack(true)
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -196,7 +257,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 101 && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            startRadioIfPermitted()
+            startRadioIfPermitted(minimizeApp = false)
         }
     }
 }

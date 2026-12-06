@@ -28,6 +28,17 @@ import androidx.core.app.NotificationCompat
 class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     companion object {
+        const val ACTION_STATE_CHANGED = "com.truckercb.radio.STATE_CHANGED"
+        const val EXTRA_CONNECTED = "connected"
+        const val EXTRA_STATUS_TEXT = "status_text"
+
+        @Volatile
+        var isRunning: Boolean = false
+        @Volatile
+        var lastStatusText: String = "غير متصل"
+        @Volatile
+        var lastConnected: Boolean = false
+
         const val EXTRA_SERVER_URL = "server_url"
         const val EXTRA_ROOM_CODE = "room_code"
         const val EXTRA_NICKNAME = "nickname"
@@ -69,6 +80,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         soundEngine = RadioSoundEngine()
         voiceEngine = VoiceEngine(this, this)
@@ -303,6 +315,13 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     override fun onConnectionState(connected: Boolean, peerCount: Int, statusText: String) {
         isConnected = connected
         connectedPeers = peerCount
+        lastConnected = connected
+        lastStatusText = statusText
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_CONNECTED, connected)
+            putExtra(EXTRA_STATUS_TEXT, statusText)
+        })
         updateButtonVisuals()
     }
 
@@ -329,6 +348,14 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        isRunning = false
+        lastConnected = false
+        lastStatusText = "غير متصل"
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_CONNECTED, false)
+            putExtra(EXTRA_STATUS_TEXT, "غير متصل")
+        })
         if (::overlayView.isInitialized && overlayView.isAttachedToWindow) {
             windowManager.removeView(overlayView)
         }

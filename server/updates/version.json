@@ -1,8 +1,8 @@
 {
-  "versionCode": 4,
-  "versionName": "1.3.0",
+  "versionCode": 5,
+  "versionName": "1.4.0",
   "apkUrl": "https://github.com/Hoba1150/trucker-cb-radio/raw/main/server/updates/TruckerCB.apk",
-  "notes": "Mic Game v1.3.0: إظهار اسم المتحدث ولون مميز لكل شخص داخل الزر العائم + أيقونة ألعاب جديدة + تقليل حجم التطبيق للنصف",
+  "notes": "Mic Game v1.4.0: نقل الصوت عبر السيرفر السحابي دائماً (يعمل على المحاكي والهاتف وأي شبكة) + زر اتصل/فصل + كود 4 أرقام فقط + حجم خفيف جداً",
   "config": {
     "subtitle": "تواصل صوتي فوري فوق جميع الألعاب والتطبيقات",
     "announcement": ""
