@@ -30,9 +30,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="5dp"
-            android:text="CB • 1"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp"
+            android:text="0"
+            android:textColor="#00E676"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -49,10 +49,20 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/btnMuteSpeaker"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="5dp"
+            android:paddingStart="3dp"
+            android:paddingEnd="3dp"
+            android:text="🔊"
+            android:textSize="11sp" />
+
+        <TextView
             android:id="@+id/btnOverlayClose"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="5dp"
             android:paddingStart="4dp"
             android:paddingEnd="2dp"
             android:text="✕"

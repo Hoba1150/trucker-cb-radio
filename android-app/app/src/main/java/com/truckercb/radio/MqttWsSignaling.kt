@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit
 class MqttWsSignaling(
     private val httpClient: OkHttpClient,
     private val brokers: List<String> = listOf(
-        "wss://broker.emqx.io:8084/mqtt",
-        "wss://broker.hivemq.com:8884/mqtt"
+        "wss://broker.hivemq.com:8884/mqtt",
+        "wss://test.mosquitto.org:8081/"
     ),
     private val listener: Listener
 ) {

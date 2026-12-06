@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -29,6 +30,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     companion object {
         const val ACTION_STATE_CHANGED = "com.truckercb.radio.STATE_CHANGED"
+        const val ACTION_UPDATE_SETTINGS = "com.truckercb.radio.UPDATE_SETTINGS"
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_STATUS_TEXT = "status_text"
 
@@ -39,7 +41,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         @Volatile
         var lastConnected: Boolean = false
 
-        const val EXTRA_SERVER_URL = "server_url"
         const val EXTRA_ROOM_CODE = "room_code"
         const val EXTRA_NICKNAME = "nickname"
         const val EXTRA_TOGGLE_MODE = "toggle_mode"
@@ -65,10 +66,14 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private lateinit var tvPttLabel: TextView
     private lateinit var tvOverlayStatus: TextView
     private lateinit var btnSwitchMode: TextView
+    private lateinit var btnMuteSpeaker: TextView
 
     private lateinit var soundEngine: RadioSoundEngine
     private lateinit var voiceEngine: VoiceEngine
+    private var wakeLock: PowerManager.WakeLock? = null
 
+    private var currentRoomCode = ""
+    private var currentNickname = ""
     private var isToggleMode = false
     private var isTransmitting = false
     private var isReceiving = false
@@ -84,30 +89,71 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         soundEngine = RadioSoundEngine()
         voiceEngine = VoiceEngine(this, this)
+        acquireWakeLock()
         createOverlayView()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val roomCode = intent?.getStringExtra(EXTRA_ROOM_CODE) ?: return START_NOT_STICKY
-        val nickname = intent.getStringExtra(EXTRA_NICKNAME) ?: "سائق"
+        if (intent == null) return START_NOT_STICKY
 
-        isToggleMode = intent.getBooleanExtra(EXTRA_TOGGLE_MODE, false)
-        soundEngine.effectsEnabled = intent.getBooleanExtra(EXTRA_EFFECTS, true)
-        soundEngine.staticEnabled = intent.getBooleanExtra(EXTRA_STATIC, true)
-        soundEngine.staticVolume = intent.getFloatExtra(EXTRA_STATIC_VOL, 0.35f)
-        voiceEngine.micGain = intent.getFloatExtra(EXTRA_MIC_GAIN, 1.0f)
-        voiceEngine.radioEffectEnabled = intent.getBooleanExtra(EXTRA_RADIO_EFFECT, true)
+        applySettingsFromIntent(intent)
+
+        if (intent.action == ACTION_UPDATE_SETTINGS) {
+            intent.getStringExtra(EXTRA_NICKNAME)?.let {
+                currentNickname = it
+                voiceEngine.updateNickname(it)
+            }
+            return START_STICKY
+        }
+
+        val roomCode = intent.getStringExtra(EXTRA_ROOM_CODE) ?: return START_NOT_STICKY
+        val nickname = intent.getStringExtra(EXTRA_NICKNAME) ?: "لاعب"
+
+        startForegroundCompat(roomCode)
+
+        if (currentRoomCode == roomCode && (isConnected || lastStatusText == "جاري الاتصال...")) {
+            if (currentNickname != nickname) {
+                currentNickname = nickname
+                voiceEngine.updateNickname(nickname)
+            }
+        } else {
+            currentRoomCode = roomCode
+            currentNickname = nickname
+            voiceEngine.connect(roomCode, nickname)
+        }
+        return START_STICKY
+    }
+
+    private fun applySettingsFromIntent(intent: Intent) {
+        if (intent.hasExtra(EXTRA_TOGGLE_MODE)) {
+            val newToggle = intent.getBooleanExtra(EXTRA_TOGGLE_MODE, false)
+            if (newToggle != isToggleMode && isTransmitting) {
+                setTransmitting(false)
+            }
+            isToggleMode = newToggle
+        }
+        if (intent.hasExtra(EXTRA_EFFECTS)) {
+            soundEngine.effectsEnabled = intent.getBooleanExtra(EXTRA_EFFECTS, true)
+        }
+        if (intent.hasExtra(EXTRA_STATIC)) {
+            soundEngine.staticEnabled = intent.getBooleanExtra(EXTRA_STATIC, true)
+            soundEngine.setStaticActive(isTransmitting || isReceiving)
+        }
+        if (intent.hasExtra(EXTRA_STATIC_VOL)) {
+            soundEngine.staticVolume = intent.getFloatExtra(EXTRA_STATIC_VOL, 0.35f)
+        }
+        if (intent.hasExtra(EXTRA_MIC_GAIN)) {
+            voiceEngine.micGain = intent.getFloatExtra(EXTRA_MIC_GAIN, 1.0f)
+        }
+        if (intent.hasExtra(EXTRA_RADIO_EFFECT)) {
+            voiceEngine.radioEffectEnabled = intent.getBooleanExtra(EXTRA_RADIO_EFFECT, true)
+        }
 
         val sizeDp = intent.getIntExtra(EXTRA_OVERLAY_SIZE_DP, 74).coerceIn(48, 120)
         val alpha = intent.getFloatExtra(EXTRA_OVERLAY_ALPHA, 0.90f).coerceIn(0.25f, 1.0f)
         applyOverlayAppearance(sizeDp, alpha)
-
-        startForegroundCompat(roomCode)
         updateModeBadge()
         updateButtonVisuals()
-
-        voiceEngine.connect(roomCode, nickname)
-        return START_STICKY
     }
 
     private fun applyOverlayAppearance(sizeDp: Int, alpha: Float) {
@@ -121,7 +167,20 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         tvPttIcon.textSize = (24f * scale).coerceIn(16f, 36f)
         tvPttLabel.textSize = (10f * scale).coerceIn(8f, 15f)
         overlayView.alpha = alpha
-        windowManager.updateViewLayout(overlayView, layoutParams)
+        if (overlayView.isAttachedToWindow) {
+            windowManager.updateViewLayout(overlayView, layoutParams)
+        }
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MicGame::RadioLock").apply {
+                acquire()
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun startForegroundCompat(roomCode: String) {
@@ -188,18 +247,18 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         tvPttLabel = overlayView.findViewById(R.id.tvPttLabel)
         tvOverlayStatus = overlayView.findViewById(R.id.tvOverlayStatus)
         btnSwitchMode = overlayView.findViewById(R.id.btnSwitchMode)
+        btnMuteSpeaker = overlayView.findViewById(R.id.btnMuteSpeaker)
 
         val dragBar = overlayView.findViewById<View>(R.id.dragBar)
         val btnClose = overlayView.findViewById<View>(R.id.btnOverlayClose)
 
-        // Dragging via top pill only so thumb never slips during PTT hold
         var initX = 0
         var initY = 0
         var initTouchX = 0f
         var initTouchY = 0f
 
         dragBar.setOnTouchListener { _, event ->
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = layoutParams.x
                     initY = layoutParams.y
@@ -224,20 +283,27 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             updateButtonVisuals()
         }
 
+        btnMuteSpeaker.setOnClickListener {
+            voiceEngine.speakerMuted = !voiceEngine.speakerMuted
+            btnMuteSpeaker.text = if (voiceEngine.speakerMuted) "🔇" else "🔊"
+        }
+
         btnClose.setOnClickListener {
             stopSelf()
         }
 
-        // PTT / Toggle button touch handler
-        btnPtt.setOnTouchListener { _, event ->
+        btnPtt.setOnTouchListener { v, event ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
             if (isToggleMode) {
-                if (event.action == MotionEvent.ACTION_UP) {
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
                     setTransmitting(!isTransmitting)
                 }
             } else {
-                when (event.action) {
+                when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> setTransmitting(true)
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> setTransmitting(false)
+                    MotionEvent.ACTION_UP,
+                    MotionEvent.ACTION_CANCEL,
+                    MotionEvent.ACTION_OUTSIDE -> setTransmitting(false)
                 }
             }
             true
@@ -249,6 +315,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private fun setTransmitting(active: Boolean) {
         if (isTransmitting == active) return
         isTransmitting = active
+        soundEngine.ducked = active
         voiceEngine.setTransmitting(active)
 
         if (active) {
@@ -267,7 +334,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     private fun updateButtonVisuals() {
         mainHandler.post {
-            tvOverlayStatus.text = if (isConnected) "CB • ${connectedPeers + 1}" else "..."
+            tvOverlayStatus.text = if (isConnected) "${connectedPeers + 1}" else "..."
             when {
                 isTransmitting -> {
                     btnPtt.setBackgroundResource(R.drawable.bg_ptt_tx)
@@ -277,7 +344,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 isReceiving -> {
                     btnPtt.background = createSpeakerDrawable(currentSpeaker)
                     tvPttIcon.text = "🔊"
-                    tvPttLabel.text = currentSpeaker.ifEmpty { "استقبال" }
+                    tvPttLabel.text = currentSpeaker.ifEmpty { "..." }
                 }
                 else -> {
                     btnPtt.setBackgroundResource(R.drawable.bg_ptt_idle)
@@ -290,12 +357,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     private fun createSpeakerDrawable(name: String): GradientDrawable {
         val palette = intArrayOf(
-            Color.parseColor("#00E5FF"), // Cyan
-            Color.parseColor("#FFD600"), // Gold
-            Color.parseColor("#FF4081"), // Pink
-            Color.parseColor("#E040FB"), // Purple
-            Color.parseColor("#76FF03"), // Lime
-            Color.parseColor("#FF6D00")  // Deep Orange
+            Color.parseColor("#00E5FF"),
+            Color.parseColor("#FFD600"),
+            Color.parseColor("#FF4081"),
+            Color.parseColor("#E040FB"),
+            Color.parseColor("#76FF03"),
+            Color.parseColor("#FF6D00")
         )
         val strokeColor = palette[kotlin.math.abs(name.hashCode()) % palette.size]
         val fillColor = Color.argb(
@@ -356,6 +423,10 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             putExtra(EXTRA_CONNECTED, false)
             putExtra(EXTRA_STATUS_TEXT, "غير متصل")
         })
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+        }
         if (::overlayView.isInitialized && overlayView.isAttachedToWindow) {
             windowManager.removeView(overlayView)
         }

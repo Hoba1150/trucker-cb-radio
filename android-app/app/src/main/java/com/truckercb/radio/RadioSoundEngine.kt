@@ -29,6 +29,9 @@ class RadioSoundEngine {
     var staticVolume: Float = 0.35f
 
     @Volatile
+    var ducked: Boolean = false
+
+    @Volatile
     private var staticActive: Boolean = false
     private var staticThread: Thread? = null
 
@@ -90,10 +93,12 @@ class RadioSoundEngine {
             val chunk = ShortArray(1024)
             var lastSample = 0f
             try {
-                track.setVolume((staticVolume * 0.28f).coerceIn(0f, 0.35f))
+                val duckFactor = if (ducked) 0.25f else 1.0f
+                track.setVolume((staticVolume * 0.28f * duckFactor).coerceIn(0f, 0.35f))
                 track.play()
                 while (staticActive && staticEnabled && effectsEnabled) {
-                    track.setVolume((staticVolume * 0.28f).coerceIn(0f, 0.35f))
+                    val df = if (ducked) 0.25f else 1.0f
+                    track.setVolume((staticVolume * 0.28f * df).coerceIn(0f, 0.35f))
                     for (i in chunk.indices) {
                         // Soft low-pass filtered noise for warm CB radio static
                         val white = Random.nextFloat() * 2f - 1f
