@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -40,6 +41,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var drawerPanel: ScrollView
     private lateinit var cardConnect: LinearLayout
     private lateinit var cardQuickMode: LinearLayout
+    private lateinit var cardAudioOverlay: LinearLayout
+    private lateinit var layoutAudioOverlayBody: LinearLayout
+    private lateinit var tvAudioPanelChevron: TextView
     private lateinit var tvAppTitle: TextView
     private lateinit var tvDrawerTitle: TextView
     private lateinit var tvSalawatBanner: TextView
@@ -56,17 +60,36 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rgMode: RadioGroup
     private lateinit var cbRadioEffect: CheckBox
     private lateinit var cbDuckGame: CheckBox
+    private lateinit var cbEffects: CheckBox
+    private lateinit var cbStatic: CheckBox
+    private lateinit var cbNoiseGate: CheckBox
+
+    private lateinit var sbMicVolume: SeekBar
+    private lateinit var sbStaticVolume: SeekBar
+    private lateinit var sbOverlaySize: SeekBar
+    private lateinit var sbOverlayAlpha: SeekBar
+
+    private lateinit var tvMicVolume: TextView
+    private lateinit var tvStaticVolume: TextView
+    private lateinit var tvOverlaySize: TextView
+    private lateinit var tvOverlayAlpha: TextView
 
     private var currentAccentColor: Int = Color.parseColor("#FF9800")
     private var currentBgColor: Int = Color.parseColor("#121417")
     private var currentSurfaceColor: Int = Color.parseColor("#1E2229")
     private var lastAutoUpdateCheckMs: Long = 0L
+    private var pendingMinimizeAfterConnect: Boolean = false
+    private var suppressControlCallbacks: Boolean = false
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val connected = intent?.getBooleanExtra(WalkieOverlayService.EXTRA_CONNECTED, false) ?: false
             val statusText = intent?.getStringExtra(WalkieOverlayService.EXTRA_STATUS_TEXT) ?: "غير متصل"
             updateConnectionUi(WalkieOverlayService.isRunning && connected, statusText)
+            if (connected && pendingMinimizeAfterConnect) {
+                pendingMinimizeAfterConnect = false
+                moveTaskToBack(true)
+            }
         }
     }
 
@@ -80,6 +103,9 @@ class MainActivity : AppCompatActivity() {
         drawerPanel = findViewById(R.id.drawerPanel)
         cardConnect = findViewById(R.id.cardConnect)
         cardQuickMode = findViewById(R.id.cardQuickMode)
+        cardAudioOverlay = findViewById(R.id.cardAudioOverlay)
+        layoutAudioOverlayBody = findViewById(R.id.layoutAudioOverlayBody)
+        tvAudioPanelChevron = findViewById(R.id.tvAudioPanelChevron)
         tvAppTitle = findViewById(R.id.tvAppTitle)
         tvDrawerTitle = findViewById(R.id.tvDrawerTitle)
         tvSalawatBanner = findViewById(R.id.tvSalawatBanner)
@@ -96,6 +122,19 @@ class MainActivity : AppCompatActivity() {
         rbToggle = findViewById(R.id.rbToggle)
         cbRadioEffect = findViewById(R.id.cbRadioEffect)
         cbDuckGame = findViewById(R.id.cbDuckGame)
+        cbEffects = findViewById(R.id.cbEffects)
+        cbStatic = findViewById(R.id.cbStatic)
+        cbNoiseGate = findViewById(R.id.cbNoiseGate)
+
+        sbMicVolume = findViewById(R.id.sbMicVolume)
+        sbStaticVolume = findViewById(R.id.sbStaticVolume)
+        sbOverlaySize = findViewById(R.id.sbOverlaySize)
+        sbOverlayAlpha = findViewById(R.id.sbOverlayAlpha)
+
+        tvMicVolume = findViewById(R.id.tvMicVolume)
+        tvStaticVolume = findViewById(R.id.tvStaticVolume)
+        tvOverlaySize = findViewById(R.id.tvOverlaySize)
+        tvOverlayAlpha = findViewById(R.id.tvOverlayAlpha)
 
         val versionName = try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
@@ -119,6 +158,17 @@ class MainActivity : AppCompatActivity() {
                 text = announcement
                 visibility = View.VISIBLE
             }
+        }
+
+        val expanded = prefs.getBoolean("audio_panel_expanded", true)
+        layoutAudioOverlayBody.visibility = if (expanded) View.VISIBLE else View.GONE
+        tvAudioPanelChevron.text = if (expanded) "▲ إخفاء" else "▼ إظهار"
+
+        findViewById<View>(R.id.btnToggleAudioPanel).setOnClickListener {
+            val isNowExpanded = layoutAudioOverlayBody.visibility != View.VISIBLE
+            layoutAudioOverlayBody.visibility = if (isNowExpanded) View.VISIBLE else View.GONE
+            tvAudioPanelChevron.text = if (isNowExpanded) "▲ إخفاء" else "▼ إظهار"
+            prefs.edit().putBoolean("audio_panel_expanded", isNowExpanded).apply()
         }
 
         setupDrawerMenu(versionName)
@@ -151,6 +201,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnConnectToggle.setOnClickListener {
+            pendingMinimizeAfterConnect = false
             if (WalkieOverlayService.isRunning) {
                 stopService(Intent(this, WalkieOverlayService::class.java))
                 updateConnectionUi(false, "غير متصل")
@@ -159,18 +210,34 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Pressing Minimize/Show Floating Mic also connects directly with the current 4-digit room code!
         btnStartRadio.setOnClickListener {
-            startRadioIfPermitted(minimizeApp = true)
+            if (WalkieOverlayService.isRunning && WalkieOverlayService.lastConnected) {
+                pushLiveSettings()
+                moveTaskToBack(true)
+            } else {
+                startRadioIfPermitted(minimizeApp = true)
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        // Sync values & theme changed inside SettingsActivity
+        suppressControlCallbacks = true
         rbToggle.isChecked = prefs.getBoolean("toggle_mode", false)
+        rbPtt.isChecked = !rbToggle.isChecked
         cbRadioEffect.isChecked = prefs.getBoolean("radio_effect", true)
         cbDuckGame.isChecked = prefs.getBoolean("duck_game", true)
+        cbEffects.isChecked = prefs.getBoolean("effects", true)
+        cbStatic.isChecked = prefs.getBoolean("static", true)
+        cbNoiseGate.isChecked = prefs.getBoolean("noise_gate", true)
+
+        sbMicVolume.progress = prefs.getInt("mic_vol_prog", 80)
+        sbStaticVolume.progress = prefs.getInt("static_vol_prog", 35)
+        sbOverlaySize.progress = prefs.getInt("size_prog", 22)
+        sbOverlayAlpha.progress = prefs.getInt("alpha_prog", 65)
+        refreshSliderLabels()
+        suppressControlCallbacks = false
+
         currentAccentColor = prefs.getInt("accent_color", Color.parseColor("#FF9800"))
         currentBgColor = prefs.getInt("bg_color", Color.parseColor("#121417"))
         currentSurfaceColor = prefs.getInt("surface_color", Color.parseColor("#1E2229"))
@@ -202,7 +269,7 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             Toast.makeText(this, "🎙 تكلّم الآن لمدة ثانيتين لاختبار الصوت...", Toast.LENGTH_SHORT).show()
-            val gain = (prefs.getInt("mic_vol_prog", 80) + 20) / 100f
+            val gain = (sbMicVolume.progress + 20) / 100f
             VoiceEngine.runSelfTest(gain, cbRadioEffect.isChecked) {
                 runOnUiThread {
                     Toast.makeText(this, "انتهى اختبار الصوت", Toast.LENGTH_SHORT).show()
@@ -237,6 +304,7 @@ class MainActivity : AppCompatActivity() {
 
         cardConnect.setBackgroundColor(currentSurfaceColor)
         cardQuickMode.setBackgroundColor(currentSurfaceColor)
+        cardAudioOverlay.setBackgroundColor(currentSurfaceColor)
         tvSalawatBanner.setBackgroundColor(currentSurfaceColor)
         etNickname.setBackgroundColor(currentBgColor)
         etRoomCode.setBackgroundColor(currentBgColor)
@@ -244,6 +312,7 @@ class MainActivity : AppCompatActivity() {
 
         tvAppTitle.setTextColor(currentAccentColor)
         tvDrawerTitle.setTextColor(currentAccentColor)
+        tvAudioPanelChevron.setTextColor(currentAccentColor)
         btnOpenMenu.setTextColor(currentAccentColor)
         btnGenerateRoom.setTextColor(currentAccentColor)
         btnStartRadio.backgroundTintList = ColorStateList.valueOf(currentAccentColor)
@@ -253,6 +322,17 @@ class MainActivity : AppCompatActivity() {
         rbToggle.buttonTintList = tint
         cbRadioEffect.buttonTintList = tint
         cbDuckGame.buttonTintList = tint
+        cbEffects.buttonTintList = tint
+        cbStatic.buttonTintList = tint
+        cbNoiseGate.buttonTintList = tint
+        sbMicVolume.progressTintList = tint
+        sbMicVolume.thumbTintList = tint
+        sbStaticVolume.progressTintList = tint
+        sbStaticVolume.thumbTintList = tint
+        sbOverlaySize.progressTintList = tint
+        sbOverlaySize.thumbTintList = tint
+        sbOverlayAlpha.progressTintList = tint
+        sbOverlayAlpha.thumbTintList = tint
     }
 
     private fun refreshRecentRooms() {
@@ -316,7 +396,7 @@ class MainActivity : AppCompatActivity() {
         if (WalkieOverlayService.isRunning) {
             btnConnectToggle.text = "فصل الاتصال ✖"
             btnConnectToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FF5252"))
-            btnStartRadio.text = "الانتقال للعبة (إظهار المايك) 🎙"
+            btnStartRadio.text = if (connected) "الانتقال للعبة (إظهار المايك) 🎙" else "جاري الاتصال بالقناة..."
             tvConnectionStatus.setTextColor(
                 Color.parseColor(if (connected) "#00E676" else "#FFCC80")
             )
@@ -330,28 +410,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshSliderLabels() {
+        tvMicVolume.text = "صوت المايك: ${sbMicVolume.progress + 20}%"
+        tvStaticVolume.text = "صوت التشويش: ${sbStaticVolume.progress}%"
+        tvOverlaySize.text = "حجم الزر: ${sbOverlaySize.progress + 52}"
+        tvOverlayAlpha.text = "الشفافية: ${sbOverlayAlpha.progress + 25}%"
+    }
+
     private fun setupLiveControls() {
+        refreshSliderLabels()
+
+        val seekListener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                refreshSliderLabels()
+                if (fromUser && !suppressControlCallbacks) {
+                    pushLiveSettings()
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                if (!suppressControlCallbacks) saveAllPrefs()
+            }
+        }
+
+        sbMicVolume.setOnSeekBarChangeListener(seekListener)
+        sbStaticVolume.setOnSeekBarChangeListener(seekListener)
+        sbOverlaySize.setOnSeekBarChangeListener(seekListener)
+        sbOverlayAlpha.setOnSeekBarChangeListener(seekListener)
+
         rgMode.setOnCheckedChangeListener { _, _ ->
-            saveQuickPrefs()
+            if (suppressControlCallbacks) return@setOnCheckedChangeListener
+            saveAllPrefs()
             pushLiveSettings()
         }
-        cbRadioEffect.setOnCheckedChangeListener { _, _ ->
-            saveQuickPrefs()
-            pushLiveSettings()
-        }
-        cbDuckGame.setOnCheckedChangeListener { _, _ ->
-            saveQuickPrefs()
-            pushLiveSettings()
+        for (cb in listOf(cbRadioEffect, cbDuckGame, cbEffects, cbStatic, cbNoiseGate)) {
+            cb.setOnCheckedChangeListener { _, _ ->
+                if (suppressControlCallbacks) return@setOnCheckedChangeListener
+                saveAllPrefs()
+                pushLiveSettings()
+            }
         }
     }
 
-    private fun saveQuickPrefs() {
+    private fun saveAllPrefs() {
         prefs.edit()
             .putString("nickname", etNickname.text.toString().trim().ifEmpty { "لاعب" })
             .putString("room", etRoomCode.text.toString().trim())
             .putBoolean("toggle_mode", rbToggle.isChecked)
             .putBoolean("radio_effect", cbRadioEffect.isChecked)
             .putBoolean("duck_game", cbDuckGame.isChecked)
+            .putBoolean("effects", cbEffects.isChecked)
+            .putBoolean("static", cbStatic.isChecked)
+            .putBoolean("noise_gate", cbNoiseGate.isChecked)
+            .putInt("mic_vol_prog", sbMicVolume.progress)
+            .putInt("static_vol_prog", sbStaticVolume.progress)
+            .putInt("size_prog", sbOverlaySize.progress)
+            .putInt("alpha_prog", sbOverlayAlpha.progress)
             .apply()
     }
 
@@ -363,13 +477,13 @@ class MainActivity : AppCompatActivity() {
             putExtra(WalkieOverlayService.EXTRA_TOGGLE_MODE, rbToggle.isChecked)
             putExtra(WalkieOverlayService.EXTRA_RADIO_EFFECT, cbRadioEffect.isChecked)
             putExtra(WalkieOverlayService.EXTRA_DUCK_GAME, cbDuckGame.isChecked)
-            putExtra(WalkieOverlayService.EXTRA_NOISE_GATE, prefs.getBoolean("noise_gate", true))
-            putExtra(WalkieOverlayService.EXTRA_EFFECTS, prefs.getBoolean("effects", true))
-            putExtra(WalkieOverlayService.EXTRA_STATIC, prefs.getBoolean("static", true))
-            putExtra(WalkieOverlayService.EXTRA_STATIC_VOL, prefs.getInt("static_vol_prog", 35) / 100f)
-            putExtra(WalkieOverlayService.EXTRA_MIC_GAIN, (prefs.getInt("mic_vol_prog", 80) + 20) / 100f)
-            putExtra(WalkieOverlayService.EXTRA_OVERLAY_SIZE_DP, prefs.getInt("size_prog", 22) + 52)
-            putExtra(WalkieOverlayService.EXTRA_OVERLAY_ALPHA, (prefs.getInt("alpha_prog", 65) + 25) / 100f)
+            putExtra(WalkieOverlayService.EXTRA_NOISE_GATE, cbNoiseGate.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_EFFECTS, cbEffects.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_STATIC, cbStatic.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_STATIC_VOL, sbStaticVolume.progress / 100f)
+            putExtra(WalkieOverlayService.EXTRA_MIC_GAIN, (sbMicVolume.progress + 20) / 100f)
+            putExtra(WalkieOverlayService.EXTRA_OVERLAY_SIZE_DP, sbOverlaySize.progress + 52)
+            putExtra(WalkieOverlayService.EXTRA_OVERLAY_ALPHA, (sbOverlayAlpha.progress + 25) / 100f)
             putExtra(WalkieOverlayService.EXTRA_ACCENT_COLOR, currentAccentColor)
         }
         startService(updateIntent)
@@ -401,7 +515,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        saveQuickPrefs()
+        saveAllPrefs()
         saveRecentRoom(roomCode)
 
         val serviceIntent = Intent(this, WalkieOverlayService::class.java).apply {
@@ -410,22 +524,23 @@ class MainActivity : AppCompatActivity() {
             putExtra(WalkieOverlayService.EXTRA_TOGGLE_MODE, rbToggle.isChecked)
             putExtra(WalkieOverlayService.EXTRA_RADIO_EFFECT, cbRadioEffect.isChecked)
             putExtra(WalkieOverlayService.EXTRA_DUCK_GAME, cbDuckGame.isChecked)
-            putExtra(WalkieOverlayService.EXTRA_NOISE_GATE, prefs.getBoolean("noise_gate", true))
-            putExtra(WalkieOverlayService.EXTRA_EFFECTS, prefs.getBoolean("effects", true))
-            putExtra(WalkieOverlayService.EXTRA_STATIC, prefs.getBoolean("static", true))
-            putExtra(WalkieOverlayService.EXTRA_STATIC_VOL, prefs.getInt("static_vol_prog", 35) / 100f)
-            putExtra(WalkieOverlayService.EXTRA_MIC_GAIN, (prefs.getInt("mic_vol_prog", 80) + 20) / 100f)
-            putExtra(WalkieOverlayService.EXTRA_OVERLAY_SIZE_DP, prefs.getInt("size_prog", 22) + 52)
-            putExtra(WalkieOverlayService.EXTRA_OVERLAY_ALPHA, (prefs.getInt("alpha_prog", 65) + 25) / 100f)
+            putExtra(WalkieOverlayService.EXTRA_NOISE_GATE, cbNoiseGate.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_EFFECTS, cbEffects.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_STATIC, cbStatic.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_STATIC_VOL, sbStaticVolume.progress / 100f)
+            putExtra(WalkieOverlayService.EXTRA_MIC_GAIN, (sbMicVolume.progress + 20) / 100f)
+            putExtra(WalkieOverlayService.EXTRA_OVERLAY_SIZE_DP, sbOverlaySize.progress + 52)
+            putExtra(WalkieOverlayService.EXTRA_OVERLAY_ALPHA, (sbOverlayAlpha.progress + 25) / 100f)
             putExtra(WalkieOverlayService.EXTRA_ACCENT_COLOR, currentAccentColor)
         }
 
-        val alreadyRunning = WalkieOverlayService.isRunning
+        val alreadyConnected = WalkieOverlayService.isRunning && WalkieOverlayService.lastConnected
+        pendingMinimizeAfterConnect = minimizeApp && !alreadyConnected
         ContextCompat.startForegroundService(this, serviceIntent)
-        if (!alreadyRunning) {
+        if (!WalkieOverlayService.isRunning) {
             updateConnectionUi(false, "جاري الاتصال...")
         }
-        if (minimizeApp) {
+        if (minimizeApp && alreadyConnected) {
             moveTaskToBack(true)
         }
     }

@@ -109,7 +109,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             if (currentRoomCode.isNotEmpty()) {
                 updateNotification()
             }
-            return START_STICKY
+            return START_NOT_STICKY
         }
 
         if (intent.action == ACTION_STOP_SERVICE) {
@@ -128,7 +128,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 currentNickname = it
                 voiceEngine.updateNickname(it)
             }
-            return START_STICKY
+            return START_NOT_STICKY
         }
 
         val roomCode = intent.getStringExtra(EXTRA_ROOM_CODE) ?: return START_NOT_STICKY
@@ -150,7 +150,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         } else {
             updateNotification()
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun applySettingsFromIntent(intent: Intent) {
@@ -335,7 +335,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         var pttTouchX = 0f
         var pttTouchY = 0f
         var pttDragging = false
-        var pttStartedTx = false
 
         ptt.setOnTouchListener { v, event ->
             v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -346,9 +345,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     pttTouchX = event.rawX
                     pttTouchY = event.rawY
                     pttDragging = false
-                    pttStartedTx = false
                     if (!isToggleMode) {
-                        pttStartedTx = true
                         setTransmitting(true)
                     }
                     true
@@ -359,10 +356,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     val dy = event.rawY - pttTouchY
                     if (!pttDragging && (dx * dx + dy * dy) > (dragSlopPx * dragSlopPx)) {
                         pttDragging = true
-                        if (!isToggleMode && pttStartedTx) {
-                            pttStartedTx = false
-                            setTransmitting(false)
-                        }
                     }
                     if (pttDragging) {
                         layoutParams.x = pttInitX + dx.toInt()
@@ -386,7 +379,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                         setTransmitting(false)
                     }
                     pttDragging = false
-                    pttStartedTx = false
                     true
                 }
 
@@ -501,6 +493,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -508,6 +505,10 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         } else {
             @Suppress("DEPRECATION")
             stopForeground(true)
+        }
+        try {
+            getSystemService(NotificationManager::class.java).cancelAll()
+        } catch (_: Throwable) {
         }
         isRunning = false
         lastConnected = false
