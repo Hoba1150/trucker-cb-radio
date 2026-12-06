@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5.0",
+  "versionCode": 7,
+  "versionName": "1.6.0",
   "apkUrl": "https://github.com/Hoba1150/trucker-cb-radio/raw/main/server/updates/TruckerCB.apk",
-  "notes": "Mic Game v1.5.0: صوت صافي بدون تقطيع أو تأخير + إصلاح تعليق زر التحدث + تطبيق الإعدادات لحظياً + شاشة بداية سريعة + زر مشاركة الكود وكتم السماعة",
+  "notes": "Mic Game v1.6.0: تحريك الزر العائم بسهولة بالسحب مباشرة في أي اتجاه + دليل حل مشكلة الإعدادات المقيدة مع وضع الخلفية البديل + زيادة مدة شاشة البداية",
   "config": {
     "subtitle": "تواصل صوتي فوري فوق جميع الألعاب والتطبيقات",
     "announcement": ""

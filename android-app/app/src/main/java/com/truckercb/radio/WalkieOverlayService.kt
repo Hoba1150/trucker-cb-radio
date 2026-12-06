@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -31,6 +32,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     companion object {
         const val ACTION_STATE_CHANGED = "com.truckercb.radio.STATE_CHANGED"
         const val ACTION_UPDATE_SETTINGS = "com.truckercb.radio.UPDATE_SETTINGS"
+        const val ACTION_TOGGLE_MIC = "com.truckercb.radio.TOGGLE_MIC"
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_STATUS_TEXT = "status_text"
 
@@ -57,16 +59,17 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("trucker_cb_prefs", MODE_PRIVATE) }
     private lateinit var windowManager: WindowManager
-    private lateinit var overlayView: View
+    private var overlayView: View? = null
     private lateinit var layoutParams: WindowManager.LayoutParams
 
-    private lateinit var btnPtt: LinearLayout
-    private lateinit var tvPttIcon: TextView
-    private lateinit var tvPttLabel: TextView
-    private lateinit var tvOverlayStatus: TextView
-    private lateinit var btnSwitchMode: TextView
-    private lateinit var btnMuteSpeaker: TextView
+    private var btnPtt: LinearLayout? = null
+    private var tvPttIcon: TextView? = null
+    private var tvPttLabel: TextView? = null
+    private var tvOverlayStatus: TextView? = null
+    private var btnSwitchMode: TextView? = null
+    private var btnMuteSpeaker: TextView? = null
 
     private lateinit var soundEngine: RadioSoundEngine
     private lateinit var voiceEngine: VoiceEngine
@@ -90,11 +93,26 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         soundEngine = RadioSoundEngine()
         voiceEngine = VoiceEngine(this, this)
         acquireWakeLock()
-        createOverlayView()
+        if (Settings.canDrawOverlays(this)) {
+            createOverlayView()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) return START_NOT_STICKY
+
+        if (intent.action == ACTION_TOGGLE_MIC) {
+            setTransmitting(!isTransmitting)
+            if (currentRoomCode.isNotEmpty()) {
+                updateNotification()
+            }
+            return START_STICKY
+        }
+
+        // If user just granted overlay permission while service was running in fallback mode
+        if (overlayView == null && Settings.canDrawOverlays(this)) {
+            createOverlayView()
+        }
 
         applySettingsFromIntent(intent)
 
@@ -109,8 +127,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         val roomCode = intent.getStringExtra(EXTRA_ROOM_CODE) ?: return START_NOT_STICKY
         val nickname = intent.getStringExtra(EXTRA_NICKNAME) ?: "لاعب"
 
-        startForegroundCompat(roomCode)
-
+        val wasEmptyRoom = currentRoomCode.isEmpty()
         if (currentRoomCode == roomCode && (isConnected || lastStatusText == "جاري الاتصال...")) {
             if (currentNickname != nickname) {
                 currentNickname = nickname
@@ -120,6 +137,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             currentRoomCode = roomCode
             currentNickname = nickname
             voiceEngine.connect(roomCode, nickname)
+        }
+        if (wasEmptyRoom) {
+            startForegroundCompat()
+        } else {
+            updateNotification()
         }
         return START_STICKY
     }
@@ -157,18 +179,20 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     }
 
     private fun applyOverlayAppearance(sizeDp: Int, alpha: Float) {
+        val ov = overlayView ?: return
+        val ptt = btnPtt ?: return
         val density = resources.displayMetrics.density
         val px = (sizeDp * density).toInt()
-        btnPtt.layoutParams = btnPtt.layoutParams.apply {
+        ptt.layoutParams = ptt.layoutParams.apply {
             width = px
             height = px
         }
         val scale = sizeDp / 74f
-        tvPttIcon.textSize = (24f * scale).coerceIn(16f, 36f)
-        tvPttLabel.textSize = (10f * scale).coerceIn(8f, 15f)
-        overlayView.alpha = alpha
-        if (overlayView.isAttachedToWindow) {
-            windowManager.updateViewLayout(overlayView, layoutParams)
+        tvPttIcon?.textSize = (24f * scale).coerceIn(16f, 36f)
+        tvPttLabel?.textSize = (10f * scale).coerceIn(8f, 15f)
+        ov.alpha = alpha
+        if (ov.isAttachedToWindow) {
+            windowManager.updateViewLayout(ov, layoutParams)
         }
     }
 
@@ -183,7 +207,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
     }
 
-    private fun startForegroundCompat(roomCode: String) {
+    private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -200,14 +224,32 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Mic Game • قناة $roomCode")
-            .setContentText("المايك العائم يعمل في الخلفية")
+        val toggleMicIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, WalkieOverlayService::class.java).apply { action = ACTION_TOGGLE_MIC },
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val micActionLabel = if (isTransmitting) "إيقاف المايك 🔇" else "فتح المايك 🎙"
+        val subText = if (overlayView != null) {
+            "المايك العائم يعمل • ${connectedPeers + 1}"
+        } else {
+            "وضع الخلفية (بدون زر عائم) • ${connectedPeers + 1}"
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Mic Game • قناة $currentRoomCode")
+            .setContentText(subText)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openAppIntent)
+            .addAction(android.R.drawable.ic_btn_speak_now, micActionLabel, toggleMicIntent)
             .setOngoing(true)
             .build()
+    }
 
+    private fun startForegroundCompat() {
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIF_ID,
@@ -219,9 +261,14 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
     }
 
+    private fun updateNotification() {
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
+    }
+
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun createOverlayView() {
-        overlayView = LayoutInflater.from(this).inflate(R.layout.overlay_walkie, null)
+        val ov = LayoutInflater.from(this).inflate(R.layout.overlay_walkie, null)
+        overlayView = ov
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -238,19 +285,20 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 180
+            x = prefs.getInt("overlay_x", 40)
+            y = prefs.getInt("overlay_y", 180)
         }
 
-        btnPtt = overlayView.findViewById(R.id.btnPtt)
-        tvPttIcon = overlayView.findViewById(R.id.tvPttIcon)
-        tvPttLabel = overlayView.findViewById(R.id.tvPttLabel)
-        tvOverlayStatus = overlayView.findViewById(R.id.tvOverlayStatus)
-        btnSwitchMode = overlayView.findViewById(R.id.btnSwitchMode)
-        btnMuteSpeaker = overlayView.findViewById(R.id.btnMuteSpeaker)
+        val ptt = ov.findViewById<LinearLayout>(R.id.btnPtt)
+        btnPtt = ptt
+        tvPttIcon = ov.findViewById(R.id.tvPttIcon)
+        tvPttLabel = ov.findViewById(R.id.tvPttLabel)
+        tvOverlayStatus = ov.findViewById(R.id.tvOverlayStatus)
+        btnSwitchMode = ov.findViewById(R.id.btnSwitchMode)
+        btnMuteSpeaker = ov.findViewById(R.id.btnMuteSpeaker)
 
-        val dragBar = overlayView.findViewById<View>(R.id.dragBar)
-        val btnClose = overlayView.findViewById<View>(R.id.btnOverlayClose)
+        val dragBar = ov.findViewById<View>(R.id.dragBar)
+        val btnClose = ov.findViewById<View>(R.id.btnOverlayClose)
 
         var initX = 0
         var initY = 0
@@ -269,47 +317,101 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 MotionEvent.ACTION_MOVE -> {
                     layoutParams.x = initX + (event.rawX - initTouchX).toInt()
                     layoutParams.y = initY + (event.rawY - initTouchY).toInt()
-                    windowManager.updateViewLayout(overlayView, layoutParams)
+                    windowManager.updateViewLayout(ov, layoutParams)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    prefs.edit().putInt("overlay_x", layoutParams.x).putInt("overlay_y", layoutParams.y).apply()
                     true
                 }
                 else -> false
             }
         }
 
-        btnSwitchMode.setOnClickListener {
+        btnSwitchMode?.setOnClickListener {
             if (isTransmitting) setTransmitting(false)
             isToggleMode = !isToggleMode
             updateModeBadge()
             updateButtonVisuals()
         }
 
-        btnMuteSpeaker.setOnClickListener {
+        btnMuteSpeaker?.setOnClickListener {
             voiceEngine.speakerMuted = !voiceEngine.speakerMuted
-            btnMuteSpeaker.text = if (voiceEngine.speakerMuted) "🔇" else "🔊"
+            btnMuteSpeaker?.text = if (voiceEngine.speakerMuted) "🔇" else "🔊"
         }
 
         btnClose.setOnClickListener {
             stopSelf()
         }
 
-        btnPtt.setOnTouchListener { v, event ->
+        // Easy drag in any direction directly on btnPtt + clean PTT/Toggle handling
+        val dragSlopPx = 10f * resources.displayMetrics.density
+        var pttInitX = 0
+        var pttInitY = 0
+        var pttTouchX = 0f
+        var pttTouchY = 0f
+        var pttDragging = false
+        var pttStartedTx = false
+
+        ptt.setOnTouchListener { v, event ->
             v.parent?.requestDisallowInterceptTouchEvent(true)
-            if (isToggleMode) {
-                if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    setTransmitting(!isTransmitting)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pttInitX = layoutParams.x
+                    pttInitY = layoutParams.y
+                    pttTouchX = event.rawX
+                    pttTouchY = event.rawY
+                    pttDragging = false
+                    pttStartedTx = false
+                    if (!isToggleMode) {
+                        pttStartedTx = true
+                        setTransmitting(true)
+                    }
+                    true
                 }
-            } else {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> setTransmitting(true)
-                    MotionEvent.ACTION_UP,
-                    MotionEvent.ACTION_CANCEL,
-                    MotionEvent.ACTION_OUTSIDE -> setTransmitting(false)
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - pttTouchX
+                    val dy = event.rawY - pttTouchY
+                    if (!pttDragging && (dx * dx + dy * dy) > (dragSlopPx * dragSlopPx)) {
+                        pttDragging = true
+                        // If user drags in PTT mode right away, stop transmitting so dragging is silent
+                        if (!isToggleMode && pttStartedTx) {
+                            pttStartedTx = false
+                            setTransmitting(false)
+                        }
+                    }
+                    if (pttDragging) {
+                        layoutParams.x = pttInitX + dx.toInt()
+                        layoutParams.y = pttInitY + dy.toInt()
+                        windowManager.updateViewLayout(ov, layoutParams)
+                    }
+                    true
                 }
+
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL,
+                MotionEvent.ACTION_OUTSIDE -> {
+                    if (pttDragging) {
+                        prefs.edit().putInt("overlay_x", layoutParams.x).putInt("overlay_y", layoutParams.y).apply()
+                    }
+                    if (isToggleMode) {
+                        if (!pttDragging && event.actionMasked == MotionEvent.ACTION_UP) {
+                            setTransmitting(!isTransmitting)
+                        }
+                    } else {
+                        setTransmitting(false)
+                    }
+                    pttDragging = false
+                    pttStartedTx = false
+                    true
+                }
+
+                else -> false
             }
-            true
         }
 
-        windowManager.addView(overlayView, layoutParams)
+        windowManager.addView(ov, layoutParams)
     }
 
     private fun setTransmitting(active: Boolean) {
@@ -329,27 +431,27 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     }
 
     private fun updateModeBadge() {
-        btnSwitchMode.text = if (isToggleMode) "LOCK" else "PTT"
+        btnSwitchMode?.text = if (isToggleMode) "LOCK" else "PTT"
     }
 
     private fun updateButtonVisuals() {
         mainHandler.post {
-            tvOverlayStatus.text = if (isConnected) "${connectedPeers + 1}" else "..."
+            tvOverlayStatus?.text = if (isConnected) "${connectedPeers + 1}" else "..."
             when {
                 isTransmitting -> {
-                    btnPtt.setBackgroundResource(R.drawable.bg_ptt_tx)
-                    tvPttIcon.text = "📡"
-                    tvPttLabel.text = if (isToggleMode) "مفتوح" else "تتكلم"
+                    btnPtt?.setBackgroundResource(R.drawable.bg_ptt_tx)
+                    tvPttIcon?.text = "📡"
+                    tvPttLabel?.text = if (isToggleMode) "مفتوح" else "تتكلم"
                 }
                 isReceiving -> {
-                    btnPtt.background = createSpeakerDrawable(currentSpeaker)
-                    tvPttIcon.text = "🔊"
-                    tvPttLabel.text = currentSpeaker.ifEmpty { "..." }
+                    btnPtt?.background = createSpeakerDrawable(currentSpeaker)
+                    tvPttIcon?.text = "🔊"
+                    tvPttLabel?.text = currentSpeaker.ifEmpty { "..." }
                 }
                 else -> {
-                    btnPtt.setBackgroundResource(R.drawable.bg_ptt_idle)
-                    tvPttIcon.text = "🎙"
-                    tvPttLabel.text = if (isToggleMode) "فتح" else "تحدث"
+                    btnPtt?.setBackgroundResource(R.drawable.bg_ptt_idle)
+                    tvPttIcon?.text = "🎙"
+                    tvPttLabel?.text = if (isToggleMode) "فتح" else "تحدث"
                 }
             }
         }
@@ -390,6 +492,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             putExtra(EXTRA_STATUS_TEXT, statusText)
         })
         updateButtonVisuals()
+        if (currentRoomCode.isNotEmpty()) {
+            updateNotification()
+        }
     }
 
     override fun onRemoteTalking(peerName: String, talking: Boolean) {
@@ -427,9 +532,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             wakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Throwable) {
         }
-        if (::overlayView.isInitialized && overlayView.isAttachedToWindow) {
-            windowManager.removeView(overlayView)
+        overlayView?.let {
+            if (it.isAttachedToWindow) {
+                windowManager.removeView(it)
+            }
         }
+        overlayView = null
         voiceEngine.release()
         soundEngine.release()
     }

@@ -1,6 +1,7 @@
 package com.truckercb.radio
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -258,21 +259,7 @@ class MainActivity : AppCompatActivity() {
         startService(updateIntent)
     }
 
-    private fun startRadioIfPermitted(minimizeApp: Boolean) {
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(
-                this,
-                "من فضلك فعّل إذن الظهور فوق التطبيقات الأخرى",
-                Toast.LENGTH_LONG
-            ).show()
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
-            return
-        }
-
+    private fun startRadioIfPermitted(minimizeApp: Boolean, allowNoOverlayFallback: Boolean = false) {
         val neededPerms = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             neededPerms.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -282,6 +269,11 @@ class MainActivity : AppCompatActivity() {
         }
         if (missing.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
+            return
+        }
+
+        if (!Settings.canDrawOverlays(this) && !allowNoOverlayFallback) {
+            showOverlayRestrictedDialog(minimizeApp)
             return
         }
 
@@ -313,6 +305,39 @@ class MainActivity : AppCompatActivity() {
         if (minimizeApp) {
             moveTaskToBack(true)
         }
+    }
+
+    private fun showOverlayRestrictedDialog(minimizeApp: Boolean) {
+        AlertDialog.Builder(this)
+            .setTitle("تفعيل الزر العائم فوق الألعاب")
+            .setMessage(
+                "بعض هواتف أندرويد الحديثة تقفل إذن «الظهور فوق التطبيقات» مؤقتاً للتطبيقات المثبتة خارج المتجر.\n\n" +
+                    "لفتحه في 10 ثوانٍ:\n" +
+                    "1) اضغط «معلومات التطبيق» بالأسفل.\n" +
+                    "2) اضغط الثلاث نقاط (⋮) بالأعلى ثم اختر «السماح بالإعدادات المقيدة» (Allow restricted settings).\n" +
+                    "3) ارجع وفعّل إذن «الظهور فوق التطبيقات».\n\n" +
+                    "أو يمكنك التشغيل الآن في وضع الخلفية والتحكم بالمايك من شريط الإشعارات."
+            )
+            .setPositiveButton("معلومات التطبيق (⋮)") { _, _ ->
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }
+            .setNeutralButton("إذن الظهور فوق التطبيقات") { _, _ ->
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }
+            .setNegativeButton("تشغيل بدون زر عائم") { _, _ ->
+                startRadioIfPermitted(minimizeApp = minimizeApp, allowNoOverlayFallback = true)
+            }
+            .show()
     }
 
     override fun onRequestPermissionsResult(

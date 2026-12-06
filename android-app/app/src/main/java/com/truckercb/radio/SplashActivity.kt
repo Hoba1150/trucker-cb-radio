@@ -34,7 +34,7 @@ class SplashActivity : AppCompatActivity() {
                 overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
                 finish()
             }
-        }, 1050L)
+        }, 2100L)
     }
 
     override fun onDestroy() {
