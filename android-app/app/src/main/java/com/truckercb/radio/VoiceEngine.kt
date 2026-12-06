@@ -2,10 +2,6 @@ package com.truckercb.radio
 
 import android.content.Context
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.json.JSONObject
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
@@ -19,6 +15,7 @@ import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -26,7 +23,7 @@ import java.util.concurrent.TimeUnit
  * Ultra-lightweight WebRTC P2P Mesh voice engine tuned for minimal data usage:
  * - Opus 14 kbps average bitrate (~1.8 - 7.2 MB/hour)
  * - DTX enabled (0 bytes sent when PTT is released)
- * - 16 kHz wideband voice
+ * - Serverless signaling over free public MQTT-WSS brokers
  */
 class VoiceEngine(
     context: Context,
@@ -41,7 +38,8 @@ class VoiceEngine(
 
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
         .build()
 
     private val peerConnectionFactory: PeerConnectionFactory
@@ -50,13 +48,37 @@ class VoiceEngine(
     private val peers = ConcurrentHashMap<String, PeerConnection>()
     private val activeTalkers = ConcurrentHashMap<String, String>()
 
-    private var webSocket: WebSocket? = null
-    private var myPeerId: String = ""
+    private val myPeerId: String = UUID.randomUUID().toString().replace("-", "").take(10)
+    private var myNickname: String = "سائق"
     private var isConnected = false
 
     private val iceServers = listOf(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
+    )
+
+    private val signaling = MqttWsSignaling(
+        httpClient = httpClient,
+        listener = object : MqttWsSignaling.Listener {
+            override fun onConnected() {
+                isConnected = true
+                sendBroadcast(JSONObject().apply {
+                    put("type", "hello")
+                    put("from", myPeerId)
+                    put("name", myNickname)
+                })
+                notifyState()
+            }
+
+            override fun onMessage(payload: String) {
+                handleSignalingMessage(payload)
+            }
+
+            override fun onDisconnected(reason: String) {
+                isConnected = false
+                listener.onConnectionState(false, peers.size, reason)
+            }
+        }
     )
 
     init {
@@ -84,70 +106,64 @@ class VoiceEngine(
 
         localAudioSource = peerConnectionFactory.createAudioSource(audioConstraints)
         localAudioTrack = peerConnectionFactory.createAudioTrack("cb_mic", localAudioSource)
-        localAudioTrack.setEnabled(false) // Mic starts muted until PTT is pressed
+        localAudioTrack.setEnabled(false)
     }
 
-    fun connect(serverUrl: String, roomCode: String, nickname: String) {
+    fun connect(roomCode: String, nickname: String) {
         disconnect()
+        myNickname = nickname
         listener.onConnectionState(false, 0, "جاري الاتصال...")
 
-        val request = Request.Builder().url(serverUrl).build()
-        webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                val joinMsg = JSONObject().apply {
-                    put("type", "join")
-                    put("room", roomCode)
-                    put("name", nickname)
-                }
-                webSocket.send(joinMsg.toString())
-            }
+        val cleanRoom = roomCode.trim().uppercase().replace(Regex("[^A-Z0-9_-]"), "")
+        val topic = "trucker-cb/hoba1150/$cleanRoom"
+        val lwt = JSONObject().apply {
+            put("type", "bye")
+            put("from", myPeerId)
+        }.toString()
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                handleSignalingMessage(text)
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                isConnected = false
-                listener.onConnectionState(false, 0, "تعذر الاتصال بالسيرفر")
-                listener.onError(t.message ?: "Network error")
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                isConnected = false
-                listener.onConnectionState(false, 0, "غير متصل")
-            }
-        })
+        signaling.connect(topic, myPeerId, lwt)
     }
 
     fun setTransmitting(talking: Boolean) {
         localAudioTrack.setEnabled(talking)
-        val msg = JSONObject().apply {
+        sendBroadcast(JSONObject().apply {
             put("type", "ptt")
+            put("from", myPeerId)
+            put("name", myNickname)
             put("talking", talking)
-        }
-        webSocket?.send(msg.toString())
+        })
     }
 
     fun disconnect() {
         localAudioTrack.setEnabled(false)
+        if (isConnected) {
+            sendBroadcast(JSONObject().apply {
+                put("type", "bye")
+                put("from", myPeerId)
+            })
+        }
+        signaling.disconnect()
         for (pc in peers.values) {
             pc.close()
             pc.dispose()
         }
         peers.clear()
         activeTalkers.clear()
-        webSocket?.close(1000, "User left")
-        webSocket = null
         isConnected = false
         listener.onConnectionState(false, 0, "غير متصل")
     }
 
     fun release() {
         disconnect()
+        signaling.release()
         localAudioTrack.dispose()
         localAudioSource.dispose()
         peerConnectionFactory.dispose()
         httpClient.dispatcher.executorService.shutdown()
+    }
+
+    private fun sendBroadcast(obj: JSONObject) {
+        signaling.publish(obj.toString())
     }
 
     private fun handleSignalingMessage(raw: String) {
@@ -157,57 +173,58 @@ class VoiceEngine(
             return
         }
 
+        val from = msg.optString("from")
+        if (from.isEmpty() || from == myPeerId) return
+
+        val to = msg.optString("to", "")
+        if (to.isNotEmpty() && to != myPeerId) return
+
         when (msg.optString("type")) {
-            "joined" -> {
-                myPeerId = msg.optString("peerId")
-                isConnected = true
-                val existing = msg.optJSONArray("peers")
-                val count = existing?.length() ?: 0
-                for (i in 0 until count) {
-                    val p = existing.getJSONObject(i)
-                    val remoteId = p.getString("peerId")
-                    createPeerConnection(remoteId, initiateOffer = true)
+            "hello" -> {
+                sendBroadcast(JSONObject().apply {
+                    put("type", "welcome")
+                    put("to", from)
+                    put("from", myPeerId)
+                    put("name", myNickname)
+                })
+                if (!peers.containsKey(from)) {
+                    createPeerConnection(from, initiateOffer = myPeerId < from)
                 }
                 notifyState()
             }
 
-            "peer_joined" -> {
-                val remoteId = msg.optString("peerId")
-                if (remoteId.isNotEmpty() && !peers.containsKey(remoteId)) {
-                    // Polite/impolite deterministic offer initiation
-                    val shouldOffer = myPeerId < remoteId
-                    createPeerConnection(remoteId, initiateOffer = shouldOffer)
+            "welcome" -> {
+                if (!peers.containsKey(from)) {
+                    createPeerConnection(from, initiateOffer = myPeerId < from)
                 }
                 notifyState()
             }
 
-            "peer_left" -> {
-                val remoteId = msg.optString("peerId")
-                peers.remove(remoteId)?.let {
+            "bye" -> {
+                peers.remove(from)?.let {
                     it.close()
                     it.dispose()
                 }
-                if (activeTalkers.remove(remoteId) != null) {
-                    listener.onRemoteTalking("", activeTalkers.isNotEmpty())
+                if (activeTalkers.remove(from) != null) {
+                    val speaker = activeTalkers.values.firstOrNull() ?: ""
+                    listener.onRemoteTalking(speaker, activeTalkers.isNotEmpty())
                 }
                 notifyState()
             }
 
             "ptt" -> {
-                val remoteId = msg.optString("peerId")
-                val name = msg.optString("name", "Trucker")
+                val name = msg.optString("name", "سائق")
                 val talking = msg.optBoolean("talking", false)
                 if (talking) {
-                    activeTalkers[remoteId] = name
+                    activeTalkers[from] = name
                 } else {
-                    activeTalkers.remove(remoteId)
+                    activeTalkers.remove(from)
                 }
                 val currentSpeaker = activeTalkers.values.firstOrNull() ?: ""
                 listener.onRemoteTalking(currentSpeaker, activeTalkers.isNotEmpty())
             }
 
             "signal" -> {
-                val from = msg.optString("from")
                 val data = msg.optJSONObject("data") ?: return
                 val pc = peers[from] ?: createPeerConnection(from, initiateOffer = false) ?: return
 
@@ -239,10 +256,6 @@ class VoiceEngine(
                         pc.addIceCandidate(candidate)
                     }
                 }
-            }
-
-            "error" -> {
-                listener.onError(msg.optString("message", "Server error"))
             }
         }
     }
@@ -293,12 +306,12 @@ class VoiceEngine(
     }
 
     private fun sendSignal(to: String, data: JSONObject) {
-        val msg = JSONObject().apply {
+        sendBroadcast(JSONObject().apply {
             put("type", "signal")
+            put("from", myPeerId)
             put("to", to)
             put("data", data)
-        }
-        webSocket?.send(msg.toString())
+        })
     }
 
     private fun notifyState() {
@@ -307,10 +320,6 @@ class VoiceEngine(
         listener.onConnectionState(isConnected, count, text)
     }
 
-    /**
-     * Enforces ultra-low-data Opus settings in SDP:
-     * 14 kbps average bitrate + DTX (0 kbps when silent) + 16 kHz wideband voice.
-     */
     private fun tuneOpusLowBitrate(sdp: String): String {
         val lines = sdp.split("\r\n").toMutableList()
         var opusPayload: String? = null

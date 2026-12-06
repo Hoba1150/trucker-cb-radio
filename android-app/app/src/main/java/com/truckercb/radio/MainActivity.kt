@@ -23,7 +23,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var etNickname: EditText
     private lateinit var etRoomCode: EditText
-    private lateinit var etServerUrl: EditText
     private lateinit var rbToggle: RadioButton
     private lateinit var cbEffects: CheckBox
     private lateinit var cbStatic: CheckBox
@@ -34,19 +33,17 @@ class MainActivity : AppCompatActivity() {
 
         etNickname = findViewById(R.id.etNickname)
         etRoomCode = findViewById(R.id.etRoomCode)
-        etServerUrl = findViewById(R.id.etServerUrl)
         rbToggle = findViewById(R.id.rbToggle)
         cbEffects = findViewById(R.id.cbEffects)
         cbStatic = findViewById(R.id.cbStatic)
 
         etNickname.setText(prefs.getString("nickname", "سائق 1"))
         etRoomCode.setText(prefs.getString("room", "4829"))
-        etServerUrl.setText(prefs.getString("server_url", "ws://192.168.1.10:8080"))
         rbToggle.isChecked = prefs.getBoolean("toggle_mode", false)
         cbEffects.isChecked = prefs.getBoolean("effects", true)
         cbStatic.isChecked = prefs.getBoolean("static", true)
 
-        AppUpdater(this).checkForUpdates(etServerUrl.text.toString())
+        AppUpdater(this).checkForUpdates()
 
         findViewById<Button>(R.id.btnGenerateRoom).setOnClickListener {
             val code = Random.nextInt(1000, 9999).toString()
@@ -92,24 +89,21 @@ class MainActivity : AppCompatActivity() {
 
         val nickname = etNickname.text.toString().trim().ifEmpty { "سائق" }
         val roomCode = etRoomCode.text.toString().trim().uppercase()
-        val serverUrl = etServerUrl.text.toString().trim()
 
-        if (roomCode.isEmpty() || serverUrl.isEmpty()) {
-            Toast.makeText(this, "أدخل كود القناة ورابط السيرفر", Toast.LENGTH_SHORT).show()
+        if (roomCode.isEmpty()) {
+            Toast.makeText(this, "أدخل كود القناة", Toast.LENGTH_SHORT).show()
             return
         }
 
         prefs.edit()
             .putString("nickname", nickname)
             .putString("room", roomCode)
-            .putString("server_url", serverUrl)
             .putBoolean("toggle_mode", rbToggle.isChecked)
             .putBoolean("effects", cbEffects.isChecked)
             .putBoolean("static", cbStatic.isChecked)
             .apply()
 
         val serviceIntent = Intent(this, WalkieOverlayService::class.java).apply {
-            putExtra(WalkieOverlayService.EXTRA_SERVER_URL, serverUrl)
             putExtra(WalkieOverlayService.EXTRA_ROOM_CODE, roomCode)
             putExtra(WalkieOverlayService.EXTRA_NICKNAME, nickname)
             putExtra(WalkieOverlayService.EXTRA_TOGGLE_MODE, rbToggle.isChecked)
@@ -118,7 +112,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         ContextCompat.startForegroundService(this, serviceIntent)
-        // Minimize app so user can jump straight into Truckers of Europe 3
         moveTaskToBack(true)
     }
 

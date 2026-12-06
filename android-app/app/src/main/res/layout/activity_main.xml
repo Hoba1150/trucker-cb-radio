@@ -92,30 +92,6 @@
                 android:textColor="#FF9800" />
         </LinearLayout>
 
-        <!-- Server URL -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="رابط سيرفر الربط (WebSocket)"
-            android:textColor="#E0E0E0"
-            android:textSize="14sp" />
-
-        <EditText
-            android:id="@+id/etServerUrl"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="6dp"
-            android:background="#1E2229"
-            android:hint="ws://192.168.1.10:8080 أو wss://..."
-            android:inputType="textUri"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:singleLine="true"
-            android:textColor="#B0BEC5"
-            android:textColorHint="#666666"
-            android:textSize="13sp" />
-
         <!-- Mode Selector -->
         <TextView
             android:layout_width="match_parent"

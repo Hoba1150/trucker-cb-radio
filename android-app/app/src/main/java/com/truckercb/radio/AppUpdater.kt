@@ -20,23 +20,29 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks /version.json on the signaling server and downloads + prompts
+ * Checks version.json directly on GitHub (free forever) and downloads + prompts
  * 1-tap installation of newer TruckerCB.apk releases automatically.
  */
 class AppUpdater(private val activity: Activity) {
 
+    companion object {
+        private const val VERSION_JSON_URL =
+            "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/version.json"
+        private const val DEFAULT_APK_URL =
+            "https://github.com/Hoba1150/trucker-cb-radio/raw/main/server/updates/TruckerCB.apk"
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .build()
 
-    fun checkForUpdates(wsServerUrl: String) {
-        val httpBase = toHttpBase(wsServerUrl) ?: return
-        val request = Request.Builder().url("$httpBase/version.json").build()
+    fun checkForUpdates() {
+        val request = Request.Builder().url(VERSION_JSON_URL).build()
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                // Silent ignore when offline or local server not running yet
+                // Silent ignore when offline
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -51,14 +57,14 @@ class AppUpdater(private val activity: Activity) {
 
                     val remoteCode = json.optLong("versionCode", 0L)
                     val remoteName = json.optString("versionName", "")
-                    val apkPath = json.optString("apkUrl", "/download/TruckerCB.apk")
+                    val rawApk = json.optString("apkUrl", "")
+                    val apkUrl = if (rawApk.startsWith("http")) rawApk else DEFAULT_APK_URL
                     val notes = json.optString("notes", "")
 
                     if (remoteCode > getCurrentVersionCode()) {
-                        val fullApkUrl = if (apkPath.startsWith("http")) apkPath else "$httpBase$apkPath"
                         activity.runOnUiThread {
                             if (!activity.isFinishing) {
-                                showUpdateDialog(remoteName, notes, fullApkUrl)
+                                showUpdateDialog(remoteName, notes, apkUrl)
                             }
                         }
                     }
@@ -156,17 +162,6 @@ class AppUpdater(private val activity: Activity) {
         } else {
             @Suppress("DEPRECATION")
             info.versionCode.toLong()
-        }
-    }
-
-    private fun toHttpBase(wsUrl: String): String? {
-        val trimmed = wsUrl.trim().trimEnd('/')
-        return when {
-            trimmed.startsWith("wss://", ignoreCase = true) -> "https://" + trimmed.substring(6)
-            trimmed.startsWith("ws://", ignoreCase = true) -> "http://" + trimmed.substring(5)
-            trimmed.startsWith("https://", ignoreCase = true) ||
-                trimmed.startsWith("http://", ignoreCase = true) -> trimmed
-            else -> null
         }
     }
 }

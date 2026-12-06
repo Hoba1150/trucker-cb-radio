@@ -69,9 +69,8 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL) ?: return START_NOT_STICKY
-        val roomCode = intent.getStringExtra(EXTRA_ROOM_CODE) ?: return START_NOT_STICKY
-        val nickname = intent.getStringExtra(EXTRA_NICKNAME) ?: "Trucker"
+        val roomCode = intent?.getStringExtra(EXTRA_ROOM_CODE) ?: return START_NOT_STICKY
+        val nickname = intent.getStringExtra(EXTRA_NICKNAME) ?: "سائق"
 
         isToggleMode = intent.getBooleanExtra(EXTRA_TOGGLE_MODE, false)
         soundEngine.effectsEnabled = intent.getBooleanExtra(EXTRA_EFFECTS, true)
@@ -81,7 +80,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         updateModeBadge()
         updateButtonVisuals()
 
-        voiceEngine.connect(serverUrl, roomCode, nickname)
+        voiceEngine.connect(roomCode, nickname)
         return START_STICKY
     }
 
