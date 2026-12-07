@@ -568,8 +568,9 @@ class VoiceEngine(
                         // Packet Loss Concealment: gently fade previous frame on brief jitter instead of hard gap
                         plcCount++
                         val fade = if (plcCount == 1) 0.55f else 0.25f
-                        val plc = ShortArray(lastGoodFrame.size) { i ->
-                            (lastGoodFrame[i] * fade).toInt().toShort()
+                        val prev = lastGoodFrame ?: continue
+                        val plc = ShortArray(prev.size) { i ->
+                            (prev[i] * fade).toInt().toShort()
                         }
                         track.write(plc, 0, plc.size)
                     } else {
