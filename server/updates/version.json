@@ -1,8 +1,8 @@
 {
-  "versionCode": 12,
-  "versionName": "1.0.0",
+  "versionCode": 13,
+  "versionName": "1.1.0",
   "apkUrl": "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/TruckerCB.apk",
-  "notes": "Mic Game 1.0.0: حذف الإشعارات تماماً فور إغلاق الزر العائم أو إغلاق التطبيق",
+  "notes": "Mic Game 1.1.0: تفاعلات الإيموجي، تنبيهات القافلة السريعة (Radial Menu)، موجة صوتية حية، قائمة المتصلين مع كتم فردي وPing حقيقي، وترقية نقاء الصوت ومنع التقطعات.",
   "config": {
     "subtitle": "تواصل صوتي فوري فوق جميع الألعاب والتطبيقات",
     "announcement": ""

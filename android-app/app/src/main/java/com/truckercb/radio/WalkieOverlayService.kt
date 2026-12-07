@@ -22,10 +22,15 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
@@ -69,9 +74,20 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private lateinit var layoutParams: WindowManager.LayoutParams
 
     private var btnPtt: LinearLayout? = null
+    private var audioWaveView: AudioWaveView? = null
     private var tvPttIcon: TextView? = null
     private var tvPttLabel: TextView? = null
     private var tvOverlayStatus: TextView? = null
+    private var btnEmojiToggle: TextView? = null
+    private var btnPingRadial: TextView? = null
+    private var layoutEmojiBar: LinearLayout? = null
+    private var layoutPeerPanel: LinearLayout? = null
+    private var tvPeerPanelHeader: TextView? = null
+    private var layoutPeerRows: LinearLayout? = null
+
+    private var radialMenuView: View? = null
+    private var activeBannerView: View? = null
+    private var bannerDismissRunnable: Runnable? = null
 
     private lateinit var soundEngine: RadioSoundEngine
     private lateinit var voiceEngine: VoiceEngine
@@ -84,8 +100,24 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var isReceiving = false
     private var currentSpeaker = ""
     private var connectedPeers = 0
+    private var currentPingMs = -1
     private var isConnected = false
     private var accentColor: Int = Color.parseColor("#FF9800")
+
+    private data class ConvoyPingItem(
+        val code: String,
+        val label: String,
+        val emoji: String,
+        val colorHex: String
+    )
+
+    private val convoyPings = listOf(
+        ConvoyPingItem("radar", "رادار/شرطة", "⚠️", "#FF9800"),
+        ConvoyPingItem("brake", "فرملة طارئة", "🛑", "#FF5252"),
+        ConvoyPingItem("fuel", "وقود", "⛽", "#00E5FF"),
+        ConvoyPingItem("breakdown", "عطل", "🔧", "#FFD600"),
+        ConvoyPingItem("turn_left", "انعطاف", "⬅️", "#76FF03")
+    )
 
     @Volatile
     private var isDestroying = false
@@ -206,6 +238,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             width = px
             height = px
         }
+        val wavePx = ((sizeDp + 24) * density).toInt()
+        audioWaveView?.layoutParams = audioWaveView?.layoutParams?.apply {
+            width = wavePx
+            height = wavePx
+        }
         val scale = sizeDp / 74f
         tvPttIcon?.textSize = (22f * scale).coerceIn(15f, 34f)
         tvPttLabel?.textSize = (10f * scale).coerceIn(8f, 14f)
@@ -325,9 +362,34 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
         val ptt = ov.findViewById<LinearLayout>(R.id.btnPtt)
         btnPtt = ptt
+        audioWaveView = ov.findViewById(R.id.audioWaveView)
         tvPttIcon = ov.findViewById(R.id.tvPttIcon)
         tvPttLabel = ov.findViewById(R.id.tvPttLabel)
         tvOverlayStatus = ov.findViewById(R.id.tvOverlayStatus)
+        btnEmojiToggle = ov.findViewById(R.id.btnEmojiToggle)
+        btnPingRadial = ov.findViewById(R.id.btnPingRadial)
+        layoutEmojiBar = ov.findViewById(R.id.layoutEmojiBar)
+        layoutPeerPanel = ov.findViewById(R.id.layoutPeerPanel)
+        tvPeerPanelHeader = ov.findViewById(R.id.tvPeerPanelHeader)
+        layoutPeerRows = ov.findViewById(R.id.layoutPeerRows)
+
+        setupEmojiBar()
+
+        tvOverlayStatus?.setOnClickListener {
+            layoutEmojiBar?.visibility = View.GONE
+            val panel = layoutPeerPanel ?: return@setOnClickListener
+            val show = panel.visibility != View.VISIBLE
+            panel.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) refreshPeerPanel()
+        }
+
+        btnEmojiToggle?.setOnClickListener {
+            layoutPeerPanel?.visibility = View.GONE
+            val bar = layoutEmojiBar ?: return@setOnClickListener
+            bar.visibility = if (bar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
+        setupRadialPingTrigger()
 
         val btnClose = ov.findViewById<View>(R.id.btnOverlayClose)
         btnClose.setOnClickListener {
@@ -412,7 +474,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     private fun updateButtonVisuals() {
         mainHandler.post {
-            tvOverlayStatus?.text = if (isConnected) "${connectedPeers + 1}" else "..."
+            tvOverlayStatus?.text = when {
+                !isConnected -> "..."
+                currentPingMs > 0 -> "👥${connectedPeers + 1} • ${currentPingMs}ms"
+                else -> "👥${connectedPeers + 1}"
+            }
             when {
                 isTransmitting -> {
                     btnPtt?.setBackgroundResource(R.drawable.bg_ptt_tx)
@@ -436,6 +502,394 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 }
             }
         }
+    }
+
+    private fun setupEmojiBar() {
+        val bar = layoutEmojiBar ?: return
+        bar.removeAllViews()
+        val emojis = listOf("👍", "😂", "🔥", "👏", "🫡", "❤️")
+        val pad = (6 * resources.displayMetrics.density).toInt()
+        for (emoji in emojis) {
+            val tv = TextView(this).apply {
+                text = emoji
+                textSize = 18f
+                setPadding(pad, pad / 2, pad, pad / 2)
+                setOnClickListener {
+                    voiceEngine.sendReaction(emoji)
+                    soundEngine.playReactionPop()
+                    showReactionBubble(currentNickname, emoji)
+                    bar.visibility = View.GONE
+                }
+            }
+            bar.addView(tv)
+        }
+    }
+
+    private fun refreshPeerPanel() {
+        val header = tvPeerPanelHeader ?: return
+        val rows = layoutPeerRows ?: return
+        val pingText = if (currentPingMs > 0) "${currentPingMs}ms" else "--"
+        val peersList = voiceEngine.getPeersSnapshot()
+        header.text = "القناة $currentRoomCode (${peersList.size + 1}) • Ping $pingText"
+        rows.removeAllViews()
+
+        val density = resources.displayMetrics.density
+        // Self row
+        val selfTv = TextView(this).apply {
+            text = "• $currentNickname (أنت)"
+            setTextColor(Color.parseColor("#BDBDBD"))
+            textSize = 11f
+            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+        }
+        rows.addView(selfTv)
+
+        if (peersList.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "لا يوجد متصلون آخرون بعد"
+                setTextColor(Color.parseColor("#888888"))
+                textSize = 10f
+            }
+            rows.addView(emptyTv)
+            return
+        }
+
+        for (peer in peersList) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (3 * density).toInt(), 0, (3 * density).toInt())
+            }
+            val nameTv = TextView(this).apply {
+                val dot = if (peer.isTalking) "🟢 " else "⚪ "
+                text = "$dot${peer.name}"
+                setTextColor(if (peer.isMuted) Color.parseColor("#757575") else Color.WHITE)
+                textSize = 11f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val muteBtn = TextView(this).apply {
+                text = if (peer.isMuted) "🔇" else "🔊"
+                textSize = 14f
+                setPadding((8 * density).toInt(), 0, (2 * density).toInt(), 0)
+                setOnClickListener {
+                    voiceEngine.setPeerMuted(peer.peerId, !peer.isMuted)
+                    refreshPeerPanel()
+                }
+            }
+            row.addView(nameTv)
+            row.addView(muteBtn)
+            rows.addView(row)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupRadialPingTrigger() {
+        val trigger = btnPingRadial ?: return
+        val density = resources.displayMetrics.density
+        val dragSlopPx = 12f * density
+        var downX = 0f
+        var downY = 0f
+        var swiping = false
+        var selectedIdx = -1
+        var itemViews: List<TextView> = emptyList()
+
+        trigger.setOnTouchListener { v, event ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    swiping = false
+                    selectedIdx = -1
+                    if (radialMenuView != null) {
+                        dismissRadialMenu()
+                        return@setOnTouchListener true
+                    }
+                    itemViews = showRadialMenu(downX, downY)
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (!swiping && hypot(dx.toDouble(), dy.toDouble()) > dragSlopPx) {
+                        swiping = true
+                    }
+                    if (swiping && itemViews.isNotEmpty()) {
+                        selectedIdx = findNearestRadialIndex(event.rawX, event.rawY, itemViews)
+                        highlightRadialItems(itemViews, selectedIdx)
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    if (swiping) {
+                        if (selectedIdx in convoyPings.indices) {
+                            triggerConvoyPing(convoyPings[selectedIdx])
+                        }
+                        dismissRadialMenu()
+                    }
+                    // If not swiping (quick tap), keep radial menu open so user can tap an item
+                    true
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    private fun findNearestRadialIndex(rawX: Float, rawY: Float, items: List<TextView>): Int {
+        val loc = IntArray(2)
+        var bestIdx = -1
+        var bestDist = 56f * resources.displayMetrics.density
+        for (i in items.indices) {
+            items[i].getLocationOnScreen(loc)
+            val cx = loc[0] + items[i].width / 2f
+            val cy = loc[1] + items[i].height / 2f
+            val dist = hypot((rawX - cx).toDouble(), (rawY - cy).toDouble()).toFloat()
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    private fun highlightRadialItems(items: List<TextView>, selectedIdx: Int) {
+        val density = resources.displayMetrics.density
+        for (i in items.indices) {
+            val item = convoyPings[i]
+            val selected = i == selectedIdx
+            val bg = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(if (selected) item.colorHex else "#E61E2229"))
+                setStroke((2 * density).toInt(), Color.parseColor(item.colorHex))
+            }
+            items[i].background = bg
+            items[i].scaleX = if (selected) 1.18f else 1.0f
+            items[i].scaleY = if (selected) 1.18f else 1.0f
+        }
+    }
+
+    private fun showRadialMenu(anchorRawX: Float, anchorRawY: Float): List<TextView> {
+        dismissRadialMenu()
+        if (isDestroying || !Settings.canDrawOverlays(this)) return emptyList()
+
+        val density = resources.displayMetrics.density
+        val radiusPx = 78f * density
+        val itemSizePx = (48 * density).toInt()
+        val containerSizePx = (radiusPx * 2 + itemSizePx + 24 * density).toInt()
+
+        val container = FrameLayout(this)
+        val centerBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTextColor(Color.parseColor("#FF5252"))
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#E6121417"))
+                setStroke((2 * density).toInt(), Color.parseColor("#55FFFFFF"))
+            }
+            setOnClickListener { dismissRadialMenu() }
+        }
+        val centerSize = (36 * density).toInt()
+        container.addView(centerBtn, FrameLayout.LayoutParams(centerSize, centerSize).apply {
+            gravity = Gravity.CENTER
+        })
+
+        val itemViews = mutableListOf<TextView>()
+        val count = convoyPings.size
+        // Fan items in a full 360-degree ring starting from top (-90 deg)
+        for (i in 0 until count) {
+            val ping = convoyPings[i]
+            val angle = -PI / 2.0 + (2.0 * PI * i / count)
+            val tx = (cos(angle) * radiusPx).toFloat()
+            val ty = (sin(angle) * radiusPx).toFloat()
+
+            val tv = TextView(this).apply {
+                text = "${ping.emoji}\n${ping.label.substringBefore("/")}"
+                textSize = 9f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#E61E2229"))
+                    setStroke((2 * density).toInt(), Color.parseColor(ping.colorHex))
+                }
+                translationX = tx
+                translationY = ty
+                setOnClickListener {
+                    triggerConvoyPing(ping)
+                    dismissRadialMenu()
+                }
+            }
+            container.addView(tv, FrameLayout.LayoutParams(itemSizePx, itemSizePx).apply {
+                gravity = Gravity.CENTER
+            })
+            itemViews.add(tv)
+        }
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            containerSizePx,
+            containerSizePx,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (anchorRawX - containerSizePx / 2f).toInt().coerceAtLeast(0)
+            y = (anchorRawY - containerSizePx / 2f).toInt().coerceAtLeast(0)
+        }
+
+        radialMenuView = container
+        try {
+            windowManager.addView(container, params)
+        } catch (_: Throwable) {
+            radialMenuView = null
+        }
+        return itemViews
+    }
+
+    private fun dismissRadialMenu() {
+        radialMenuView?.let {
+            if (it.isAttachedToWindow) {
+                try {
+                    windowManager.removeView(it)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        radialMenuView = null
+    }
+
+    private fun triggerConvoyPing(ping: ConvoyPingItem) {
+        voiceEngine.sendConvoyPing(ping.code, ping.label, ping.emoji)
+        soundEngine.playConvoyPing(ping.code)
+        showConvoyPingBanner(currentNickname, ping.code, ping.label, ping.emoji)
+    }
+
+    private fun showReactionBubble(peerName: String, emoji: String) {
+        if (isDestroying || !Settings.canDrawOverlays(this)) return
+        mainHandler.post {
+            if (isDestroying) return@post
+            val density = resources.displayMetrics.density
+            val bubble = TextView(this).apply {
+                text = "$emoji $peerName"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 18f * density
+                    setColor(Color.parseColor("#DD1E2229"))
+                    setStroke((1.5f * density).toInt(), accentColor)
+                }
+            }
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (layoutParams.x).coerceAtLeast(12)
+                y = (layoutParams.y - (36 * density).toInt()).coerceAtLeast(24)
+            }
+            try {
+                windowManager.addView(bubble, params)
+                bubble.animate()
+                    .translationYBy(-48f * density)
+                    .alpha(0f)
+                    .setDuration(2200L)
+                    .withEndAction {
+                        try {
+                            if (bubble.isAttachedToWindow) windowManager.removeView(bubble)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    .start()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun showConvoyPingBanner(peerName: String, code: String, label: String, emoji: String) {
+        if (isDestroying || !Settings.canDrawOverlays(this)) return
+        mainHandler.post {
+            if (isDestroying) return@post
+            dismissActiveBanner()
+            val density = resources.displayMetrics.density
+            val borderHex = convoyPings.firstOrNull { it.code == code }?.colorHex ?: "#FF9800"
+            val banner = TextView(this).apply {
+                text = "$emoji  $label  •  $peerName"
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding((16 * density).toInt(), (9 * density).toInt(), (16 * density).toInt(), (9 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 22f * density
+                    setColor(Color.parseColor("#CC121417"))
+                    setStroke((2 * density).toInt(), Color.parseColor(borderHex))
+                }
+            }
+            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = (42 * density).toInt()
+            }
+            activeBannerView = banner
+            try {
+                windowManager.addView(banner, params)
+                val r = Runnable { dismissActiveBanner() }
+                bannerDismissRunnable = r
+                mainHandler.postDelayed(r, 3000L)
+            } catch (_: Throwable) {
+                activeBannerView = null
+            }
+        }
+    }
+
+    private fun dismissActiveBanner() {
+        bannerDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        bannerDismissRunnable = null
+        activeBannerView?.let {
+            if (it.isAttachedToWindow) {
+                try {
+                    windowManager.removeView(it)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        activeBannerView = null
     }
 
     private fun createSpeakerDrawable(name: String): GradientDrawable {
@@ -495,6 +949,51 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         updateButtonVisuals()
     }
 
+    override fun onReactionReceived(peerName: String, emoji: String) {
+        if (isDestroying) return
+        soundEngine.playReactionPop()
+        showReactionBubble(peerName, emoji)
+    }
+
+    override fun onConvoyPingReceived(peerName: String, code: String, label: String, emoji: String) {
+        if (isDestroying) return
+        soundEngine.playConvoyPing(code)
+        showConvoyPingBanner(peerName, code, label, emoji)
+    }
+
+    override fun onPingUpdated(pingMs: Int) {
+        if (isDestroying) return
+        currentPingMs = pingMs
+        updateButtonVisuals()
+        mainHandler.post {
+            if (layoutPeerPanel?.visibility == View.VISIBLE) {
+                refreshPeerPanel()
+            }
+        }
+    }
+
+    override fun onAudioLevel(txLevel: Float, rxLevel: Float) {
+        if (isDestroying) return
+        mainHandler.post {
+            val level = maxOf(txLevel, rxLevel)
+            val color = when {
+                isTransmitting -> Color.parseColor("#FF5252")
+                isReceiving -> Color.parseColor("#00E5FF")
+                else -> accentColor
+            }
+            audioWaveView?.setWaveState(level, color)
+        }
+    }
+
+    override fun onPeersChanged() {
+        if (isDestroying) return
+        mainHandler.post {
+            if (layoutPeerPanel?.visibility == View.VISIBLE) {
+                refreshPeerPanel()
+            }
+        }
+    }
+
     override fun onError(message: String) {
         if (isDestroying) return
         mainHandler.post {
@@ -520,6 +1019,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             putExtra(EXTRA_CONNECTED, false)
             putExtra(EXTRA_STATUS_TEXT, "غير متصل")
         })
+
+        dismissRadialMenu()
+        dismissActiveBanner()
 
         overlayView?.let {
             if (it.isAttachedToWindow) {

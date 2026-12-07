@@ -107,7 +107,10 @@ class MqttWsSignaling(
 
     fun publishAudio(payload: ByteArray) {
         if (audioTopic.isEmpty()) return
-        webSocket?.send(buildPublishPacket(audioTopic, payload).toByteString())
+        val ws = webSocket ?: return
+        // Drop stale audio frames if WebSocket send queue is backed up (>24KB) to keep latency low
+        if (ws.queueSize() > 24_000L) return
+        ws.send(buildPublishPacket(audioTopic, payload).toByteString())
     }
 
     fun disconnect() {

@@ -18,6 +18,11 @@ class RadioSoundEngine {
     private val sampleRate = 22050
     private val openPcm: ShortArray = buildOpenSquelchPcm()
     private val closePcm: ShortArray = buildCloseRogerBeepPcm()
+    private val reactionPopPcm: ShortArray = buildReactionPopPcm()
+    private val pingRadarPcm: ShortArray = buildToneSequencePcm(listOf(1900.0 to 55, 0.0 to 35, 2200.0 to 70))
+    private val pingBrakePcm: ShortArray = buildToneSequencePcm(listOf(1400.0 to 70, 0.0 to 25, 950.0 to 110))
+    private val pingFuelPcm: ShortArray = buildToneSequencePcm(listOf(1100.0 to 45, 0.0 to 30, 1100.0 to 45, 0.0 to 30, 1500.0 to 65))
+    private val pingTurnPcm: ShortArray = buildToneSequencePcm(listOf(1200.0 to 45, 1600.0 to 65))
 
     @Volatile
     var effectsEnabled: Boolean = true
@@ -43,6 +48,22 @@ class RadioSoundEngine {
     fun playMicClose() {
         if (!effectsEnabled) return
         playOnce(closePcm, volume = 0.50f)
+    }
+
+    fun playReactionPop() {
+        if (!effectsEnabled) return
+        playOnce(reactionPopPcm, volume = 0.40f)
+    }
+
+    fun playConvoyPing(code: String) {
+        if (!effectsEnabled) return
+        val pcm = when (code) {
+            "radar" -> pingRadarPcm
+            "brake" -> pingBrakePcm
+            "fuel", "breakdown" -> pingFuelPcm
+            else -> pingTurnPcm
+        }
+        playOnce(pcm, volume = 0.65f)
     }
 
     fun setStaticActive(active: Boolean) {
@@ -214,6 +235,41 @@ class RadioSoundEngine {
                 }
             }
             out[i] = (s * 20000f).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun buildReactionPopPcm(): ShortArray {
+        val totalSamples = (sampleRate * 0.055).toInt()
+        val out = ShortArray(totalSamples)
+        for (i in 0 until totalSamples) {
+            val t = i.toFloat() / totalSamples
+            val freq = 700.0 + 750.0 * t
+            val env = (1f - t) * (1f - t)
+            val s = sin(2.0 * PI * freq * i / sampleRate).toFloat()
+            out[i] = (s * env * 16000f).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun buildToneSequencePcm(segments: List<Pair<Double, Int>>): ShortArray {
+        val totalSamples = segments.sumOf { (sampleRate * it.second) / 1000 }
+        val out = ShortArray(totalSamples)
+        var offset = 0
+        for ((freq, durationMs) in segments) {
+            val segLen = (sampleRate * durationMs) / 1000
+            for (i in 0 until segLen) {
+                val env = if (i < 40) i / 40f else if (segLen - i < 40) (segLen - i) / 40f else 1f
+                val s = if (freq > 0.0) {
+                    sin(2.0 * PI * freq * i / sampleRate).toFloat() * env * 21000f
+                } else {
+                    0f
+                }
+                if (offset + i < out.size) {
+                    out[offset + i] = s.toInt().toShort()
+                }
+            }
+            offset += segLen
         }
         return out
     }
