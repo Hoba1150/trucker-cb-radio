@@ -1,8 +1,8 @@
 {
-  "versionCode": 14,
-  "versionName": "1.1.1",
+  "versionCode": 15,
+  "versionName": "1.2.0",
   "apkUrl": "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk",
-  "notes": "Mic Game 1.1.1: تفاعلات الإيموجي، تنبيهات القافلة السريعة (Radial Menu)، موجة صوتية حية، قائمة المتصلين مع كتم فردي وPing حقيقي، وترقية نقاء الصوت ومنع التقطعات.",
+  "notes": "Mic Game 1.2.0: تصميم عصري مطور، ثبات تام للزر العائم مع قوائم متحركة للإيموجي والمتصلين، ظهور الإيموجي أعلى الشاشة، وتحديث فعلي مباشر داخل التطبيق.",
   "config": {
     "subtitle": "تواصل صوتي فوري فوق جميع الألعاب والتطبيقات",
     "announcement": ""

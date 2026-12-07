@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -39,6 +40,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var mainScroll: ScrollView
     private lateinit var drawerPanel: ScrollView
+    private lateinit var drawerHeaderBox: LinearLayout
     private lateinit var cardConnect: LinearLayout
     private lateinit var cardQuickMode: LinearLayout
     private lateinit var cardAudioOverlay: LinearLayout
@@ -48,6 +50,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDrawerTitle: TextView
     private lateinit var tvSalawatBanner: TextView
     private lateinit var btnOpenMenu: Button
+    private lateinit var btnMainTestAudio: Button
+    private lateinit var previewOverlayBtn: LinearLayout
 
     private lateinit var etNickname: EditText
     private lateinit var etRoomCode: EditText
@@ -75,8 +79,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvOverlayAlpha: TextView
 
     private var currentAccentColor: Int = Color.parseColor("#FF9800")
-    private var currentBgColor: Int = Color.parseColor("#121417")
-    private var currentSurfaceColor: Int = Color.parseColor("#1E2229")
+    private var currentBgColor: Int = Color.parseColor("#0E1117")
+    private var currentSurfaceColor: Int = Color.parseColor("#1A1F28")
     private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingMinimizeAfterConnect: Boolean = false
     private var suppressControlCallbacks: Boolean = false
@@ -101,6 +105,7 @@ class MainActivity : AppCompatActivity() {
         drawerLayout = findViewById(R.id.drawerLayout)
         mainScroll = findViewById(R.id.mainScroll)
         drawerPanel = findViewById(R.id.drawerPanel)
+        drawerHeaderBox = findViewById(R.id.drawerHeaderBox)
         cardConnect = findViewById(R.id.cardConnect)
         cardQuickMode = findViewById(R.id.cardQuickMode)
         cardAudioOverlay = findViewById(R.id.cardAudioOverlay)
@@ -110,6 +115,8 @@ class MainActivity : AppCompatActivity() {
         tvDrawerTitle = findViewById(R.id.tvDrawerTitle)
         tvSalawatBanner = findViewById(R.id.tvSalawatBanner)
         btnOpenMenu = findViewById(R.id.btnOpenMenu)
+        btnMainTestAudio = findViewById(R.id.btnMainTestAudio)
+        previewOverlayBtn = findViewById(R.id.previewOverlayBtn)
 
         etNickname = findViewById(R.id.etNickname)
         etRoomCode = findViewById(R.id.etRoomCode)
@@ -137,9 +144,9 @@ class MainActivity : AppCompatActivity() {
         tvOverlayAlpha = findViewById(R.id.tvOverlayAlpha)
 
         val versionName = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.1.1"
         } catch (_: Throwable) {
-            "1.0.0"
+            "1.1.1"
         }
         findViewById<TextView>(R.id.tvVersionBadge).text = versionName
         findViewById<TextView>(R.id.tvDrawerVersion).text = "الإصدار $versionName"
@@ -169,6 +176,22 @@ class MainActivity : AppCompatActivity() {
             layoutAudioOverlayBody.visibility = if (isNowExpanded) View.VISIBLE else View.GONE
             tvAudioPanelChevron.text = if (isNowExpanded) "▲ إخفاء" else "▼ إظهار"
             prefs.edit().putBoolean("audio_panel_expanded", isNowExpanded).apply()
+        }
+
+        btnMainTestAudio.setOnClickListener {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+                return@setOnClickListener
+            }
+            btnMainTestAudio.isEnabled = false
+            btnMainTestAudio.text = "🎙 تكلّم الآن لمدة ثانيتين..."
+            val gain = (sbMicVolume.progress + 20) / 100f
+            VoiceEngine.runSelfTest(gain, cbRadioEffect.isChecked) {
+                runOnUiThread {
+                    btnMainTestAudio.isEnabled = true
+                    btnMainTestAudio.text = "🎧 تجربة المايك وتأثير اللاسلكي (2 ثانية)"
+                }
+            }
         }
 
         setupDrawerMenu(versionName)
@@ -239,9 +262,10 @@ class MainActivity : AppCompatActivity() {
         suppressControlCallbacks = false
 
         currentAccentColor = prefs.getInt("accent_color", Color.parseColor("#FF9800"))
-        currentBgColor = prefs.getInt("bg_color", Color.parseColor("#121417"))
-        currentSurfaceColor = prefs.getInt("surface_color", Color.parseColor("#1E2229"))
+        currentBgColor = prefs.getInt("bg_color", Color.parseColor("#0E1117"))
+        currentSurfaceColor = prefs.getInt("surface_color", Color.parseColor("#1A1F28"))
         applyThemeColors()
+        updateOverlayPreview()
 
         val now = System.currentTimeMillis()
         if (now - lastAutoUpdateCheckMs > 120_000L) {
@@ -262,21 +286,6 @@ class MainActivity : AppCompatActivity() {
             AppUpdater(this).checkForUpdates(manualCheck = true)
         }
 
-        findViewById<View>(R.id.menuAudioTest).setOnClickListener {
-            drawerLayout.closeDrawer(Gravity.RIGHT)
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
-                return@setOnClickListener
-            }
-            Toast.makeText(this, "🎙 تكلّم الآن لمدة ثانيتين لاختبار الصوت...", Toast.LENGTH_SHORT).show()
-            val gain = (sbMicVolume.progress + 20) / 100f
-            VoiceEngine.runSelfTest(gain, cbRadioEffect.isChecked) {
-                runOnUiThread {
-                    Toast.makeText(this, "انتهى اختبار الصوت", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
         findViewById<View>(R.id.menuOverlayHelp).setOnClickListener {
             drawerLayout.closeDrawer(Gravity.RIGHT)
             showOverlayRestrictedDialog(minimizeApp = false)
@@ -287,12 +296,20 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("Mic Game • $versionName")
                 .setMessage(
-                    "تطبيق تواصل صوتي فوري فوق الألعاب والتطبيقات.\n\n" +
-                        "اللهم صلِّ وسلم على نبينا محمد ﷺ\n\n" +
+                    "تطبيق تواصل صوتي فوري فوق الألعاب والتطبيقات مع دعم تفاعلات الإيموجي وتنبيهات القوافل.\n\n" +
                         "جميع الحقوق محفوظة © عبدالوهاب محمد"
                 )
                 .setPositiveButton("حسناً", null)
                 .show()
+        }
+    }
+
+    private fun styleRoundedCard(view: View, fillColor: Int, radiusDp: Float = 18f, strokeColor: Int = Color.parseColor("#2A3240")) {
+        val d = resources.displayMetrics.density
+        view.background = GradientDrawable().apply {
+            cornerRadius = radiusDp * d
+            setColor(fillColor)
+            setStroke((1f * d).toInt(), strokeColor)
         }
     }
 
@@ -302,14 +319,19 @@ class MainActivity : AppCompatActivity() {
         mainScroll.setBackgroundColor(currentBgColor)
         drawerPanel.setBackgroundColor(currentBgColor)
 
-        cardConnect.setBackgroundColor(currentSurfaceColor)
-        cardQuickMode.setBackgroundColor(currentSurfaceColor)
-        cardAudioOverlay.setBackgroundColor(currentSurfaceColor)
-        tvSalawatBanner.setBackgroundColor(currentSurfaceColor)
-        etNickname.setBackgroundColor(currentBgColor)
-        etRoomCode.setBackgroundColor(currentBgColor)
-        btnOpenMenu.backgroundTintList = ColorStateList.valueOf(currentSurfaceColor)
+        styleRoundedCard(cardConnect, currentSurfaceColor)
+        styleRoundedCard(cardQuickMode, currentSurfaceColor)
+        styleRoundedCard(cardAudioOverlay, currentSurfaceColor)
+        styleRoundedCard(tvSalawatBanner, currentSurfaceColor, 16f, Color.parseColor("#1B5E20"))
+        styleRoundedCard(drawerHeaderBox, currentSurfaceColor)
+        styleRoundedCard(findViewById(R.id.menuSettings), currentSurfaceColor, 14f)
+        styleRoundedCard(findViewById(R.id.menuCheckUpdates), currentSurfaceColor, 14f)
+        styleRoundedCard(findViewById(R.id.menuOverlayHelp), currentSurfaceColor, 14f)
+        styleRoundedCard(findViewById(R.id.menuAbout), currentSurfaceColor, 14f)
+        styleRoundedCard(etNickname, currentBgColor, 14f)
+        styleRoundedCard(etRoomCode, currentBgColor, 14f)
 
+        btnOpenMenu.backgroundTintList = ColorStateList.valueOf(currentSurfaceColor)
         tvAppTitle.setTextColor(currentAccentColor)
         tvDrawerTitle.setTextColor(currentAccentColor)
         tvAudioPanelChevron.setTextColor(currentAccentColor)
@@ -333,6 +355,25 @@ class MainActivity : AppCompatActivity() {
         sbOverlaySize.thumbTintList = tint
         sbOverlayAlpha.progressTintList = tint
         sbOverlayAlpha.thumbTintList = tint
+
+        updateOverlayPreview()
+    }
+
+    private fun updateOverlayPreview() {
+        if (!::previewOverlayBtn.isInitialized) return
+        val d = resources.displayMetrics.density
+        val sizeDp = (sbOverlaySize.progress + 52).coerceIn(48, 86)
+        val px = (sizeDp * d).toInt()
+        previewOverlayBtn.layoutParams = previewOverlayBtn.layoutParams.apply {
+            width = px
+            height = px
+        }
+        previewOverlayBtn.alpha = (sbOverlayAlpha.progress + 25) / 100f
+        previewOverlayBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#CC1E2229"))
+            setStroke((3f * d).toInt(), currentAccentColor)
+        }
     }
 
     private fun refreshRecentRooms() {
@@ -392,19 +433,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateConnectionUi(connected: Boolean, statusText: String) {
-        tvConnectionStatus.text = statusText
+        tvConnectionStatus.text = if (connected) "● $statusText" else "● $statusText"
         if (WalkieOverlayService.isRunning) {
-            btnConnectToggle.text = "فصل الاتصال ✖"
+            btnConnectToggle.text = "✖ فصل الاتصال"
             btnConnectToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FF5252"))
-            btnStartRadio.text = if (connected) "الانتقال للعبة (إظهار المايك) 🎙" else "جاري الاتصال بالقناة..."
+            btnStartRadio.text = if (connected) "🎙 الانتقال للعبة (إظهار المايك)" else "جاري الاتصال بالقناة..."
             tvConnectionStatus.setTextColor(
                 Color.parseColor(if (connected) "#00E676" else "#FFCC80")
             )
             etRoomCode.isEnabled = false
         } else {
-            btnConnectToggle.text = "اتصل بالقناة 🔗"
+            btnConnectToggle.text = "🔗 اتصال بالقناة"
             btnConnectToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#00C853"))
-            btnStartRadio.text = "اتصال وإظهار المايك العائم 🎙"
+            btnStartRadio.text = "🚀 اتصال وإظهار المايك العائم"
             tvConnectionStatus.setTextColor(Color.parseColor("#9E9E9E"))
             etRoomCode.isEnabled = true
         }
@@ -423,6 +464,7 @@ class MainActivity : AppCompatActivity() {
         val seekListener = object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 refreshSliderLabels()
+                updateOverlayPreview()
                 if (fromUser && !suppressControlCallbacks) {
                     pushLiveSettings()
                 }

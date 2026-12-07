@@ -23,6 +23,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -63,7 +64,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         const val EXTRA_OVERLAY_ALPHA = "overlay_alpha"
         const val EXTRA_ACCENT_COLOR = "accent_color"
 
-        private const val CHANNEL_ID = "trucker_cb_channel"
         private const val NOTIF_ID = 1001
     }
 
@@ -80,11 +80,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var tvOverlayStatus: TextView? = null
     private var btnEmojiToggle: TextView? = null
     private var btnPingRadial: TextView? = null
-    private var layoutEmojiBar: LinearLayout? = null
-    private var layoutPeerPanel: LinearLayout? = null
-    private var tvPeerPanelHeader: TextView? = null
-    private var layoutPeerRows: LinearLayout? = null
 
+    private var emojiPopupView: View? = null
+    private var peersPopupView: View? = null
     private var radialMenuView: View? = null
     private var activeBannerView: View? = null
     private var bannerDismissRunnable: Runnable? = null
@@ -100,7 +98,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var isReceiving = false
     private var currentSpeaker = ""
     private var connectedPeers = 0
-    private var currentPingMs = -1
     private var isConnected = false
     private var accentColor: Int = Color.parseColor("#FF9800")
 
@@ -117,6 +114,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         ConvoyPingItem("fuel", "وقود", "⛽", "#00E5FF"),
         ConvoyPingItem("breakdown", "عطل", "🔧", "#FFD600"),
         ConvoyPingItem("turn_left", "انعطاف", "⬅️", "#76FF03")
+    )
+
+    private val emojiList = listOf(
+        "👍", "😂", "🔥", "👏", "🫡", "❤️", "😎", "🤣",
+        "💪", "👌", "🥳", "😮", "😭", "😡", "🙏", "🚛"
     )
 
     @Volatile
@@ -223,9 +225,11 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             accentColor = intent.getIntExtra(EXTRA_ACCENT_COLOR, Color.parseColor("#FF9800"))
         }
 
-        val sizeDp = intent.getIntExtra(EXTRA_OVERLAY_SIZE_DP, 74).coerceIn(48, 120)
-        val alpha = intent.getFloatExtra(EXTRA_OVERLAY_ALPHA, 0.90f).coerceIn(0.25f, 1.0f)
-        applyOverlayAppearance(sizeDp, alpha)
+        if (intent.hasExtra(EXTRA_OVERLAY_SIZE_DP) || intent.hasExtra(EXTRA_OVERLAY_ALPHA)) {
+            val sizeDp = intent.getIntExtra(EXTRA_OVERLAY_SIZE_DP, 74).coerceIn(48, 120)
+            val alpha = intent.getFloatExtra(EXTRA_OVERLAY_ALPHA, 0.90f).coerceIn(0.25f, 1.0f)
+            applyOverlayAppearance(sizeDp, alpha)
+        }
         updateButtonVisuals()
     }
 
@@ -336,22 +340,24 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
     }
 
-    @SuppressLint("ClickableViewAccessibility", "InflateParams")
-    private fun createOverlayView() {
-        val ov = LayoutInflater.from(this).inflate(R.layout.overlay_walkie, null)
-        overlayView = ov
-
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun overlayWindowType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+    }
+
+    @SuppressLint("ClickableViewAccessibility", "InflateParams")
+    private fun createOverlayView() {
+        val ov = LayoutInflater.from(this).inflate(R.layout.overlay_walkie, null)
+        overlayView = ov
 
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
+            overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -368,25 +374,25 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         tvOverlayStatus = ov.findViewById(R.id.tvOverlayStatus)
         btnEmojiToggle = ov.findViewById(R.id.btnEmojiToggle)
         btnPingRadial = ov.findViewById(R.id.btnPingRadial)
-        layoutEmojiBar = ov.findViewById(R.id.layoutEmojiBar)
-        layoutPeerPanel = ov.findViewById(R.id.layoutPeerPanel)
-        tvPeerPanelHeader = ov.findViewById(R.id.tvPeerPanelHeader)
-        layoutPeerRows = ov.findViewById(R.id.layoutPeerRows)
-
-        setupEmojiBar()
 
         tvOverlayStatus?.setOnClickListener {
-            layoutEmojiBar?.visibility = View.GONE
-            val panel = layoutPeerPanel ?: return@setOnClickListener
-            val show = panel.visibility != View.VISIBLE
-            panel.visibility = if (show) View.VISIBLE else View.GONE
-            if (show) refreshPeerPanel()
+            dismissEmojiPopup()
+            dismissRadialMenu()
+            if (peersPopupView != null) {
+                dismissPeersPopup()
+            } else {
+                showPeersPopup()
+            }
         }
 
         btnEmojiToggle?.setOnClickListener {
-            layoutPeerPanel?.visibility = View.GONE
-            val bar = layoutEmojiBar ?: return@setOnClickListener
-            bar.visibility = if (bar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            dismissPeersPopup()
+            dismissRadialMenu()
+            if (emojiPopupView != null) {
+                dismissEmojiPopup()
+            } else {
+                showEmojiPopup()
+            }
         }
 
         setupRadialPingTrigger()
@@ -424,6 +430,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     val dy = event.rawY - pttTouchY
                     if (!pttDragging && (dx * dx + dy * dy) > (dragSlopPx * dragSlopPx)) {
                         pttDragging = true
+                        dismissEmojiPopup()
+                        dismissPeersPopup()
+                        dismissRadialMenu()
                     }
                     if (pttDragging) {
                         layoutParams.x = pttInitX + dx.toInt()
@@ -474,11 +483,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     private fun updateButtonVisuals() {
         mainHandler.post {
-            tvOverlayStatus?.text = when {
-                !isConnected -> "..."
-                currentPingMs > 0 -> "👥${connectedPeers + 1} • ${currentPingMs}ms"
-                else -> "👥${connectedPeers + 1}"
-            }
+            tvOverlayStatus?.text = if (isConnected) "👥${connectedPeers + 1}" else "..."
             when {
                 isTransmitting -> {
                     btnPtt?.setBackgroundResource(R.drawable.bg_ptt_tx)
@@ -504,52 +509,225 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
     }
 
-    private fun setupEmojiBar() {
-        val bar = layoutEmojiBar ?: return
-        bar.removeAllViews()
-        val emojis = listOf("👍", "😂", "🔥", "👏", "🫡", "❤️")
-        val pad = (6 * resources.displayMetrics.density).toInt()
-        for (emoji in emojis) {
+    /**
+     * Shows an independent floating emoji popup anchored near the PTT button.
+     * The PTT button itself stays 100% fixed in place while the emoji tray glides smoothly.
+     */
+    private fun showEmojiPopup() {
+        dismissEmojiPopup()
+        if (isDestroying || !Settings.canDrawOverlays(this)) return
+
+        val d = resources.displayMetrics.density
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((8 * d).toInt(), (6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 24f * d
+                setColor(Color.parseColor("#EB151A23"))
+                setStroke((1.5f * d).toInt(), accentColor)
+            }
+        }
+
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_ALWAYS
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        for (emoji in emojiList) {
             val tv = TextView(this).apply {
                 text = emoji
-                textSize = 18f
-                setPadding(pad, pad / 2, pad, pad / 2)
+                textSize = 21f
+                setPadding((7 * d).toInt(), (3 * d).toInt(), (7 * d).toInt(), (3 * d).toInt())
                 setOnClickListener {
                     voiceEngine.sendReaction(emoji)
                     soundEngine.playReactionPop()
-                    showReactionBubble(currentNickname, emoji)
-                    bar.visibility = View.GONE
+                    showTopNotificationBanner("$emoji  $currentNickname", accentColor, 2400L)
+                    dismissEmojiPopup()
                 }
             }
-            bar.addView(tv)
+            row.addView(tv)
+        }
+        scroll.addView(row)
+
+        val maxTrayW = (240 * d).toInt()
+        wrapper.addView(scroll, LinearLayout.LayoutParams(maxTrayW, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 12f
+            setTextColor(Color.parseColor("#FF5252"))
+            setPadding((8 * d).toInt(), (4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt())
+            setOnClickListener { dismissEmojiPopup() }
+        }
+        wrapper.addView(closeBtn)
+
+        val ovH = overlayView?.height ?: (110 * d).toInt()
+        val popupHApprox = (52 * d).toInt()
+        val showAbove = layoutParams.y + ovH + popupHApprox + (16 * d) > screenH
+        val targetY = if (showAbove) {
+            (layoutParams.y - popupHApprox - (6 * d).toInt()).coerceAtLeast(16)
+        } else {
+            layoutParams.y + ovH + (6 * d).toInt()
+        }
+        val targetX = layoutParams.x.coerceIn(12, (screenW - maxTrayW - (54 * d).toInt()).coerceAtLeast(12))
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = targetX
+            y = targetY
+        }
+
+        emojiPopupView = wrapper
+        try {
+            wrapper.alpha = 0f
+            wrapper.translationY = if (showAbove) 14f * d else -14f * d
+            wrapper.scaleX = 0.90f
+            wrapper.scaleY = 0.90f
+            windowManager.addView(wrapper, params)
+            wrapper.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(200L)
+                .start()
+        } catch (_: Throwable) {
+            emojiPopupView = null
         }
     }
 
-    private fun refreshPeerPanel() {
-        val header = tvPeerPanelHeader ?: return
-        val rows = layoutPeerRows ?: return
-        val pingText = if (currentPingMs > 0) "${currentPingMs}ms" else "--"
-        val peersList = voiceEngine.getPeersSnapshot()
-        header.text = "القناة $currentRoomCode (${peersList.size + 1}) • Ping $pingText"
-        rows.removeAllViews()
-
-        val density = resources.displayMetrics.density
-        // Self row
-        val selfTv = TextView(this).apply {
-            text = "• $currentNickname (أنت)"
-            setTextColor(Color.parseColor("#BDBDBD"))
-            textSize = 11f
-            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+    private fun dismissEmojiPopup() {
+        emojiPopupView?.let {
+            if (it.isAttachedToWindow) {
+                try {
+                    windowManager.removeView(it)
+                } catch (_: Throwable) {
+                }
+            }
         }
-        rows.addView(selfTv)
+        emojiPopupView = null
+    }
+
+    /**
+     * Shows an independent floating peer list popup (like the emoji bar, keeping PTT fixed).
+     * Displays current connected channel members with individual mute toggles and NO Ping count.
+     */
+    private fun showPeersPopup() {
+        dismissPeersPopup()
+        if (isDestroying || !Settings.canDrawOverlays(this)) return
+
+        val d = resources.displayMetrics.density
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val popupW = (205 * d).toInt()
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 18f * d
+                setColor(Color.parseColor("#EB151A23"))
+                setStroke((1.5f * d).toInt(), accentColor)
+            }
+        }
+
+        populatePeersCard(card)
+
+        val ovH = overlayView?.height ?: (110 * d).toInt()
+        val estH = (160 * d).toInt()
+        val showAbove = layoutParams.y + ovH + estH > screenH
+        val targetY = if (showAbove) {
+            (layoutParams.y - estH).coerceAtLeast(16)
+        } else {
+            layoutParams.y + ovH + (6 * d).toInt()
+        }
+        val targetX = layoutParams.x.coerceIn(12, (screenW - popupW - 12).coerceAtLeast(12))
+
+        val params = WindowManager.LayoutParams(
+            popupW,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = targetX
+            y = targetY
+        }
+
+        peersPopupView = card
+        try {
+            card.alpha = 0f
+            card.translationY = if (showAbove) 12f * d else -12f * d
+            windowManager.addView(card, params)
+            card.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(190L)
+                .start()
+        } catch (_: Throwable) {
+            peersPopupView = null
+        }
+    }
+
+    private fun populatePeersCard(card: LinearLayout) {
+        card.removeAllViews()
+        val d = resources.displayMetrics.density
+        val peersList = voiceEngine.getPeersSnapshot()
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, (6 * d).toInt())
+        }
+        val titleTv = TextView(this).apply {
+            text = "👥 المتصلون بالقناة (${peersList.size + 1})"
+            setTextColor(accentColor)
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeTv = TextView(this).apply {
+            text = "✕"
+            textSize = 12f
+            setTextColor(Color.parseColor("#FF5252"))
+            setPadding((6 * d).toInt(), 0, 0, 0)
+            setOnClickListener { dismissPeersPopup() }
+        }
+        headerRow.addView(titleTv)
+        headerRow.addView(closeTv)
+        card.addView(headerRow)
+
+        val selfTv = TextView(this).apply {
+            text = "🟢 $currentNickname (أنت)"
+            setTextColor(Color.parseColor("#CFD8DC"))
+            textSize = 11.5f
+            setPadding(0, (2 * d).toInt(), 0, (4 * d).toInt())
+        }
+        card.addView(selfTv)
 
         if (peersList.isEmpty()) {
             val emptyTv = TextView(this).apply {
-                text = "لا يوجد متصلون آخرون بعد"
-                setTextColor(Color.parseColor("#888888"))
-                textSize = 10f
+                text = "لا يوجد متصلون آخرون حالياً"
+                setTextColor(Color.parseColor("#78909C"))
+                textSize = 10.5f
+                setPadding(0, (2 * d).toInt(), 0, (2 * d).toInt())
             }
-            rows.addView(emptyTv)
+            card.addView(emptyTv)
             return
         }
 
@@ -557,28 +735,40 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, (3 * density).toInt(), 0, (3 * density).toInt())
+                setPadding(0, (3 * d).toInt(), 0, (3 * d).toInt())
             }
             val nameTv = TextView(this).apply {
                 val dot = if (peer.isTalking) "🟢 " else "⚪ "
                 text = "$dot${peer.name}"
                 setTextColor(if (peer.isMuted) Color.parseColor("#757575") else Color.WHITE)
-                textSize = 11f
+                textSize = 11.5f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val muteBtn = TextView(this).apply {
                 text = if (peer.isMuted) "🔇" else "🔊"
                 textSize = 14f
-                setPadding((8 * density).toInt(), 0, (2 * density).toInt(), 0)
+                setPadding((8 * d).toInt(), 0, (2 * d).toInt(), 0)
                 setOnClickListener {
                     voiceEngine.setPeerMuted(peer.peerId, !peer.isMuted)
-                    refreshPeerPanel()
+                    populatePeersCard(card)
                 }
             }
             row.addView(nameTv)
             row.addView(muteBtn)
-            rows.addView(row)
+            card.addView(row)
         }
+    }
+
+    private fun dismissPeersPopup() {
+        peersPopupView?.let {
+            if (it.isAttachedToWindow) {
+                try {
+                    windowManager.removeView(it)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        peersPopupView = null
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -596,6 +786,8 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             v.parent?.requestDisallowInterceptTouchEvent(true)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    dismissEmojiPopup()
+                    dismissPeersPopup()
                     downX = event.rawX
                     downY = event.rawY
                     swiping = false
@@ -629,7 +821,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                         }
                         dismissRadialMenu()
                     }
-                    // If not swiping (quick tap), keep radial menu open so user can tap an item
                     true
                 }
 
@@ -700,7 +891,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
         val itemViews = mutableListOf<TextView>()
         val count = convoyPings.size
-        // Fan items in a full 360-degree ring starting from top (-90 deg)
         for (i in 0 until count) {
             val ping = convoyPings[i]
             val angle = -PI / 2.0 + (2.0 * PI * i / count)
@@ -730,17 +920,10 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             itemViews.add(tv)
         }
 
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
         val params = WindowManager.LayoutParams(
             containerSizePx,
             containerSizePx,
-            overlayType,
+            overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -773,71 +956,21 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private fun triggerConvoyPing(ping: ConvoyPingItem) {
         voiceEngine.sendConvoyPing(ping.code, ping.label, ping.emoji)
         soundEngine.playConvoyPing(ping.code)
-        showConvoyPingBanner(currentNickname, ping.code, ping.label, ping.emoji)
+        val borderColor = Color.parseColor(ping.colorHex)
+        showTopNotificationBanner("${ping.emoji}  ${ping.label}  •  $currentNickname", borderColor, 3000L)
     }
 
-    private fun showReactionBubble(peerName: String, emoji: String) {
-        if (isDestroying || !Settings.canDrawOverlays(this)) return
-        mainHandler.post {
-            if (isDestroying) return@post
-            val density = resources.displayMetrics.density
-            val bubble = TextView(this).apply {
-                text = "$emoji $peerName"
-                textSize = 13f
-                setTextColor(Color.WHITE)
-                setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
-                background = GradientDrawable().apply {
-                    cornerRadius = 18f * density
-                    setColor(Color.parseColor("#DD1E2229"))
-                    setStroke((1.5f * density).toInt(), accentColor)
-                }
-            }
-            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                overlayType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = (layoutParams.x).coerceAtLeast(12)
-                y = (layoutParams.y - (36 * density).toInt()).coerceAtLeast(24)
-            }
-            try {
-                windowManager.addView(bubble, params)
-                bubble.animate()
-                    .translationYBy(-48f * density)
-                    .alpha(0f)
-                    .setDuration(2200L)
-                    .withEndAction {
-                        try {
-                            if (bubble.isAttachedToWindow) windowManager.removeView(bubble)
-                        } catch (_: Throwable) {
-                        }
-                    }
-                    .start()
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun showConvoyPingBanner(peerName: String, code: String, label: String, emoji: String) {
+    /**
+     * Unified top-center transparent floating banner used for BOTH Convoy Pings and Emoji Reactions.
+     */
+    private fun showTopNotificationBanner(textValue: String, borderColor: Int, durationMs: Long) {
         if (isDestroying || !Settings.canDrawOverlays(this)) return
         mainHandler.post {
             if (isDestroying) return@post
             dismissActiveBanner()
             val density = resources.displayMetrics.density
-            val borderHex = convoyPings.firstOrNull { it.code == code }?.colorHex ?: "#FF9800"
             val banner = TextView(this).apply {
-                text = "$emoji  $label  •  $peerName"
+                text = textValue
                 textSize = 14f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
@@ -845,19 +978,13 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 background = GradientDrawable().apply {
                     cornerRadius = 22f * density
                     setColor(Color.parseColor("#CC121417"))
-                    setStroke((2 * density).toInt(), Color.parseColor(borderHex))
+                    setStroke((2 * density).toInt(), borderColor)
                 }
-            }
-            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
             }
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                overlayType,
+                overlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -868,10 +995,14 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             }
             activeBannerView = banner
             try {
+                banner.alpha = 0f
+                banner.translationY = -12f * density
                 windowManager.addView(banner, params)
+                banner.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+
                 val r = Runnable { dismissActiveBanner() }
                 bannerDismissRunnable = r
-                mainHandler.postDelayed(r, 3000L)
+                mainHandler.postDelayed(r, durationMs)
             } catch (_: Throwable) {
                 activeBannerView = null
             }
@@ -952,24 +1083,14 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     override fun onReactionReceived(peerName: String, emoji: String) {
         if (isDestroying) return
         soundEngine.playReactionPop()
-        showReactionBubble(peerName, emoji)
+        showTopNotificationBanner("$emoji  $peerName", accentColor, 2400L)
     }
 
     override fun onConvoyPingReceived(peerName: String, code: String, label: String, emoji: String) {
         if (isDestroying) return
         soundEngine.playConvoyPing(code)
-        showConvoyPingBanner(peerName, code, label, emoji)
-    }
-
-    override fun onPingUpdated(pingMs: Int) {
-        if (isDestroying) return
-        currentPingMs = pingMs
-        updateButtonVisuals()
-        mainHandler.post {
-            if (layoutPeerPanel?.visibility == View.VISIBLE) {
-                refreshPeerPanel()
-            }
-        }
+        val borderHex = convoyPings.firstOrNull { it.code == code }?.colorHex ?: "#FF9800"
+        showTopNotificationBanner("$emoji  $label  •  $peerName", Color.parseColor(borderHex), 3000L)
     }
 
     override fun onAudioLevel(txLevel: Float, rxLevel: Float) {
@@ -988,8 +1109,9 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     override fun onPeersChanged() {
         if (isDestroying) return
         mainHandler.post {
-            if (layoutPeerPanel?.visibility == View.VISIBLE) {
-                refreshPeerPanel()
+            val card = peersPopupView as? LinearLayout ?: return@post
+            if (card.isAttachedToWindow) {
+                populatePeersCard(card)
             }
         }
     }
@@ -1020,6 +1142,8 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             putExtra(EXTRA_STATUS_TEXT, "غير متصل")
         })
 
+        dismissEmojiPopup()
+        dismissPeersPopup()
         dismissRadialMenu()
         dismissActiveBanner()
 
@@ -1038,7 +1162,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         } catch (_: Throwable) {
         }
 
-        // Remove foreground state and cancel any notifications AFTER voiceEngine.release()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {

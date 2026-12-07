@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import okhttp3.Call
@@ -16,12 +19,13 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks version.json directly on GitHub (free forever) and downloads + prompts
- * 1-tap installation of newer TruckerCB.apk releases automatically.
+ * Checks version.json directly on GitHub and downloads + prompts
+ * 1-tap installation of newer MicGame.apk releases with live progress feedback.
  */
 class AppUpdater(private val activity: Activity) {
 
@@ -33,16 +37,34 @@ class AppUpdater(private val activity: Activity) {
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
     fun checkForUpdates(manualCheck: Boolean = false) {
-        if (manualCheck) {
+        var checkingDialog: AlertDialog? = null
+        if (manualCheck && !activity.isFinishing) {
             activity.runOnUiThread {
-                Toast.makeText(activity, "جاري البحث عن تحديث...", Toast.LENGTH_SHORT).show()
+                val box = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(48, 40, 48, 40)
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                }
+                val spinner = ProgressBar(activity)
+                val label = TextView(activity).apply {
+                    text = "  جاري التحقق من وجود تحديثات..."
+                    textSize = 14f
+                }
+                box.addView(spinner)
+                box.addView(label)
+                checkingDialog = AlertDialog.Builder(activity)
+                    .setTitle("التحقق من التحديثات")
+                    .setView(box)
+                    .setCancelable(false)
+                    .show()
             }
         }
+
         val urlWithBust = "$VERSION_JSON_URL?t=${System.currentTimeMillis()}"
         val request = Request.Builder()
             .url(urlWithBust)
@@ -53,7 +75,15 @@ class AppUpdater(private val activity: Activity) {
             override fun onFailure(call: Call, e: IOException) {
                 if (manualCheck) {
                     activity.runOnUiThread {
-                        Toast.makeText(activity, "تعذر الاتصال للتحقق من التحديثات", Toast.LENGTH_SHORT).show()
+                        checkingDialog?.dismiss()
+                        if (!activity.isFinishing) {
+                            AlertDialog.Builder(activity)
+                                .setTitle("تعذر الاتصال")
+                                .setMessage("لم نتمكن من الوصول لخادم التحديثات. تأكد من اتصال الإنترنت ثم أعد المحاولة.")
+                                .setPositiveButton("إعادة المحاولة") { _, _ -> checkForUpdates(manualCheck = true) }
+                                .setNegativeButton("إغلاق", null)
+                                .show()
+                        }
                     }
                 }
             }
@@ -63,15 +93,32 @@ class AppUpdater(private val activity: Activity) {
                     if (!it.isSuccessful) {
                         if (manualCheck) {
                             activity.runOnUiThread {
-                                Toast.makeText(activity, "تعذر جلب بيانات التحديث", Toast.LENGTH_SHORT).show()
+                                checkingDialog?.dismiss()
+                                if (!activity.isFinishing) {
+                                    AlertDialog.Builder(activity)
+                                        .setTitle("خطأ في الخادم (${it.code})")
+                                        .setMessage("تعذر جلب بيانات التحديث حالياً.")
+                                        .setPositiveButton("إعادة المحاولة") { _, _ -> checkForUpdates(manualCheck = true) }
+                                        .setNegativeButton("إغلاق", null)
+                                        .show()
+                                }
                             }
                         }
                         return
                     }
-                    val body = it.body?.string() ?: return
+                    val body = it.body?.string() ?: run {
+                        if (manualCheck) activity.runOnUiThread { checkingDialog?.dismiss() }
+                        return
+                    }
                     val json = try {
                         JSONObject(body)
                     } catch (_: Throwable) {
+                        if (manualCheck) {
+                            activity.runOnUiThread {
+                                checkingDialog?.dismiss()
+                                Toast.makeText(activity, "بيانات التحديث غير صالحة", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         return
                     }
 
@@ -81,7 +128,6 @@ class AppUpdater(private val activity: Activity) {
                     val apkUrl = if (rawApk.startsWith("http")) rawApk else DEFAULT_APK_URL
                     val notes = json.optString("notes", "")
 
-                    // Apply live Remote Config immediately without rebuilding APK
                     json.optJSONObject("config")?.let { cfg ->
                         val prefs = activity.getSharedPreferences("trucker_cb_prefs", Activity.MODE_PRIVATE)
                         prefs.edit()
@@ -90,19 +136,28 @@ class AppUpdater(private val activity: Activity) {
                             .apply()
                     }
 
-                    if (remoteCode > getCurrentVersionCode()) {
-                        activity.runOnUiThread {
-                            if (!activity.isFinishing) {
-                                showUpdateDialog(remoteName, notes, apkUrl)
+                    val localCode = getCurrentVersionCode()
+                    val localName = getCurrentVersionName()
+
+                    activity.runOnUiThread {
+                        checkingDialog?.dismiss()
+                        if (activity.isFinishing) return@runOnUiThread
+
+                        if (remoteCode > localCode) {
+                            showUpdateDialog(remoteName, notes, apkUrl)
+                        } else if (manualCheck) {
+                            val msg = buildString {
+                                append("أنت تستخدم أحدث إصدار من Mic Game ($localName • build $localCode).")
+                                if (notes.isNotBlank()) {
+                                    append("\n\nملاحظات الإصدار الحالي:\n")
+                                    append(notes)
+                                }
                             }
-                        }
-                    } else if (manualCheck) {
-                        activity.runOnUiThread {
-                            Toast.makeText(
-                                activity,
-                                "أنت تستخدم أحدث إصدار (${getCurrentVersionName()})",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            AlertDialog.Builder(activity)
+                                .setTitle("✅ التطبيق محدّث")
+                                .setMessage(msg)
+                                .setPositiveButton("حسناً", null)
+                                .show()
                         }
                     }
                 }
@@ -133,7 +188,7 @@ class AppUpdater(private val activity: Activity) {
         }
 
         AlertDialog.Builder(activity)
-            .setTitle("تحديث تلقائي")
+            .setTitle("تحديث جديد متاح 🚀")
             .setMessage(msg)
             .setPositiveButton("تحديث الآن") { _, _ ->
                 downloadAndInstall(apkUrl)
@@ -159,25 +214,91 @@ class AppUpdater(private val activity: Activity) {
             return
         }
 
-        Toast.makeText(activity, "جاري تحميل التحديث...", Toast.LENGTH_SHORT).show()
-        val request = Request.Builder().url(apkUrl).build()
+        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+            max = 100
+            progress = 0
+        }
+        val statusTv = TextView(activity).apply {
+            text = "جاري بدء التحميل..."
+            textSize = 13f
+            setPadding(0, 16, 0, 0)
+        }
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 36, 48, 36)
+            addView(progressBar)
+            addView(statusTv)
+        }
+
+        val progressDialog = AlertDialog.Builder(activity)
+            .setTitle("تحميل MicGame.apk")
+            .setView(box)
+            .setCancelable(false)
+            .show()
+
+        val request = Request.Builder().url("$apkUrl?t=${System.currentTimeMillis()}").build()
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 activity.runOnUiThread {
+                    progressDialog.dismiss()
                     Toast.makeText(activity, "فشل تحميل التحديث", Toast.LENGTH_SHORT).show()
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    if (!it.isSuccessful) return
-                    val bytes = it.body?.bytes() ?: return
-                    val outFile = File(activity.cacheDir, "update.apk")
-                    outFile.writeBytes(bytes)
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        activity.runOnUiThread {
+                            progressDialog.dismiss()
+                            Toast.makeText(activity, "فشل التحميل (${res.code})", Toast.LENGTH_SHORT).show()
+                        }
+                        return
+                    }
+                    val body = res.body ?: return
+                    val totalBytes = body.contentLength()
+                    val outFile = File(activity.cacheDir, "MicGame_update.apk")
 
-                    activity.runOnUiThread {
-                        installApk(outFile)
+                    try {
+                        body.byteStream().use { input ->
+                            FileOutputStream(outFile).use { output ->
+                                val buf = ByteArray(8192)
+                                var downloaded = 0L
+                                var lastUiUpdate = 0L
+                                while (true) {
+                                    val read = input.read(buf)
+                                    if (read == -1) break
+                                    output.write(buf, 0, read)
+                                    downloaded += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUiUpdate >= 100L) {
+                                        lastUiUpdate = now
+                                        val pct = if (totalBytes > 0) ((downloaded * 100) / totalBytes).toInt() else -1
+                                        val mb = downloaded / (1024f * 1024f)
+                                        activity.runOnUiThread {
+                                            if (pct >= 0) {
+                                                progressBar.isIndeterminate = false
+                                                progressBar.progress = pct
+                                                statusTv.text = String.format("تم تحميل %.2f MB (%d%%)", mb, pct)
+                                            } else {
+                                                progressBar.isIndeterminate = true
+                                                statusTv.text = String.format("تم تحميل %.2f MB", mb)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        activity.runOnUiThread {
+                            progressDialog.dismiss()
+                            installApk(outFile)
+                        }
+                    } catch (_: Throwable) {
+                        activity.runOnUiThread {
+                            progressDialog.dismiss()
+                            Toast.makeText(activity, "حدث خطأ أثناء حفظ التحديث", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }

@@ -117,8 +117,6 @@ class VoiceEngine(
     private var currentRxLevel = 0f
     @Volatile
     private var lastLevelNotifyMs = 0L
-    @Volatile
-    private var lastRttProbeMs = 0L
 
     // Crisp communication-grade Walkie-Talkie DSP (380Hz - 3400Hz + presence boost)
     private val rxHp1 = BiquadFilter.highPass(sampleRate.toDouble(), 380.0, 0.72)
@@ -354,19 +352,7 @@ class VoiceEngine(
 
         val type = msg.optString("type")
         val from = msg.optString("from")
-        if (from.isEmpty()) return
-
-        // Handle own RTT echo from MQTT broker to measure real latency
-        if (type == "rtt" && from == myPeerId) {
-            val ts = msg.optLong("ts", 0L)
-            if (ts > 0L) {
-                val rtt = (System.currentTimeMillis() - ts).coerceIn(1L, 9999L).toInt()
-                listener.onPingUpdated(rtt)
-            }
-            return
-        }
-
-        if (from == myPeerId) return
+        if (from.isEmpty() || from == myPeerId) return
 
         when (type) {
             "hello" -> {
@@ -464,17 +450,8 @@ class VoiceEngine(
 
     private fun startWatchdog() {
         stopWatchdog()
-        lastRttProbeMs = 0L
         watchdogTask = watchdogExecutor.scheduleAtFixedRate({
             val now = System.currentTimeMillis()
-            if (isConnected && now - lastRttProbeMs >= 3000L) {
-                lastRttProbeMs = now
-                sendControl(JSONObject().apply {
-                    put("type", "rtt")
-                    put("from", myPeerId)
-                    put("ts", now)
-                })
-            }
             var changed = false
             for (id in activeTalkers.keys.toList()) {
                 val last = lastAudioAt[id] ?: 0L
