@@ -174,8 +174,8 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.url === '/download/TruckerCB.apk') {
-    const apkFile = path.join(UPDATES_DIR, 'TruckerCB.apk');
+  if (req.url === '/download/MicGame.apk') {
+    const apkFile = path.join(UPDATES_DIR, 'MicGame.apk');
     if (!fs.existsSync(apkFile)) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('APK not found');
@@ -185,7 +185,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       'Content-Type': 'application/vnd.android.package-archive',
       'Content-Length': stat.size,
-      'Content-Disposition': 'attachment; filename="TruckerCB.apk"',
+      'Content-Disposition': 'attachment; filename="MicGame.apk"',
     });
     fs.createReadStream(apkFile).pipe(res);
     return;

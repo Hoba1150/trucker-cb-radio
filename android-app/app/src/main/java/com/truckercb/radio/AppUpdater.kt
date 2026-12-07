@@ -29,7 +29,7 @@ class AppUpdater(private val activity: Activity) {
         private const val VERSION_JSON_URL =
             "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/version.json"
         private const val DEFAULT_APK_URL =
-            "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/TruckerCB.apk"
+            "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk"
     }
 
     private val client = OkHttpClient.Builder()
