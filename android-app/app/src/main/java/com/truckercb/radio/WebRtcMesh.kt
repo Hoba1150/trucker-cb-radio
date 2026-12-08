@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.MediaRecorder
+import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
@@ -56,13 +57,63 @@ class WebRtcMesh(
     private val appContext = context.applicationContext
     private val executor = Executors.newSingleThreadScheduledExecutor()
 
-    private val iceServers = listOf(
+    private val defaultIceServers = listOf(
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
         PeerConnection.IceServer.builder("stun:global.stun.twilio.com:3478").createIceServer()
     )
+
+    @Volatile
+    private var iceServers: List<PeerConnection.IceServer> = defaultIceServers
+    @Volatile
+    private var hasTurnServer: Boolean = false
+
+    fun setDynamicIceServers(jsonArray: JSONArray?) {
+        if (jsonArray == null || jsonArray.length() == 0) {
+            iceServers = defaultIceServers
+            hasTurnServer = false
+            return
+        }
+        val parsed = mutableListOf<PeerConnection.IceServer>()
+        var turnDetected = false
+        for (i in 0 until jsonArray.length()) {
+            val item = jsonArray.optJSONObject(i) ?: continue
+            val urlsList = mutableListOf<String>()
+            val single = item.optString("urls", "").trim()
+            if (single.isNotEmpty()) {
+                urlsList.add(single)
+            } else {
+                val arr = item.optJSONArray("urls")
+                if (arr != null) {
+                    for (j in 0 until arr.length()) {
+                        val u = arr.optString(j, "").trim()
+                        if (u.isNotEmpty()) urlsList.add(u)
+                    }
+                }
+            }
+            if (urlsList.isEmpty()) continue
+            if (urlsList.any { it.startsWith("turn:") || it.startsWith("turns:") }) {
+                turnDetected = true
+            }
+            val builder = PeerConnection.IceServer.builder(urlsList)
+            val user = item.optString("username", "").trim()
+            val pass = item.optString("credential", "").trim()
+            if (user.isNotEmpty()) builder.setUsername(user)
+            if (pass.isNotEmpty()) builder.setPassword(pass)
+            parsed.add(builder.createIceServer())
+        }
+        if (parsed.isEmpty()) {
+            iceServers = defaultIceServers
+            hasTurnServer = false
+        } else {
+            iceServers = parsed + defaultIceServers
+            hasTurnServer = turnDetected
+        }
+    }
+
+    fun hasTurnConfigured(): Boolean = hasTurnServer
 
     private var factory: PeerConnectionFactory? = null
     private var adm: JavaAudioDeviceModule? = null
@@ -484,14 +535,15 @@ class WebRtcMesh(
         localTrack?.let { pc.addTrack(it, listOf("mg_stream_$myPeerId")) }
 
         val session = PeerSession(peerId = peerId, pc = pc)
-        // If P2P UDP STUN fails behind strict carrier Symmetric NAT within 4.5s, trigger seamless ADPCM Relay
+        // Give TURN relay extra time on 4G/5G Symmetric NAT before falling back to ADPCM relay
+        val timeoutMs = if (hasTurnServer) 6500L else 4500L
         session.timeoutTask = executor.schedule({
             val s = sessions[peerId] ?: return@schedule
             if (!s.isConnected && !s.fallbackTriggered) {
                 s.fallbackTriggered = true
                 listener.onPeerWebRtcState(peerId, connected = false, failedToConnect = true)
             }
-        }, 4500, TimeUnit.MILLISECONDS)
+        }, timeoutMs, TimeUnit.MILLISECONDS)
 
         sessions[peerId] = session
         return session

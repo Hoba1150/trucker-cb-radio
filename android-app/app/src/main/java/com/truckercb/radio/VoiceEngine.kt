@@ -14,8 +14,8 @@ import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import okhttp3.OkHttpClient
+import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -184,6 +184,12 @@ class VoiceEngine(
     private var watchdogTask: ScheduledFuture<*>? = null
     private var watchdogTick = 0
 
+    @Volatile
+    private var usingPrivateServer = false
+    private var activeRoomCode = ""
+    private var activeMqttPrefix = ""
+    private var activeMqttLwt = ""
+
     private val webRtcMesh: WebRtcMesh = WebRtcMesh(
         context = appContext,
         myPeerId = myPeerId,
@@ -225,27 +231,36 @@ class VoiceEngine(
         }
     )
 
-    private val signaling = MqttWsSignaling(
+    private val privateSignaling = PrivateWsSignaling(
         httpClient = httpClient,
-        listener = object : MqttWsSignaling.Listener {
+        listener = object : PrivateWsSignaling.Listener {
             override fun onConnected() {
-                isConnected = true
-                webRtcMesh.initIfNeeded()
-                startRxThread(rxGeneration.incrementAndGet())
-                startWatchdog()
-                sendControl(JSONObject().apply {
-                    put("type", "hello")
-                    put("from", myPeerId)
-                    put("name", myNickname)
-                })
-                notifyState()
+                usingPrivateServer = true
+                handleTransportConnected(sendHello = false)
+            }
 
-                if (voxEnabled) {
-                    startVoxMonitorIfNeeded()
+            override fun onPrimaryUnavailable() {
+                if (!released && !usingPrivateServer && activeMqttPrefix.isNotEmpty()) {
+                    signaling.connect(activeMqttPrefix, myPeerId, activeMqttLwt)
                 }
+            }
 
-                if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
-                    listener.onError("صوت الهاتف مكتوم — ارفع صوت الوسائط لسماع أصدقائك")
+            override fun onJoinedSnapshot(peersArr: JSONArray?, iceServers: JSONArray?) {
+                if (iceServers != null && iceServers.length() > 0) {
+                    webRtcMesh.setDynamicIceServers(iceServers)
+                }
+                if (peersArr != null) {
+                    for (i in 0 until peersArr.length()) {
+                        val p = peersArr.optJSONObject(i) ?: continue
+                        val id = p.optString("peerId", "")
+                        val name = p.optString("name", "لاعب")
+                        if (id.isNotEmpty() && id != myPeerId) {
+                            peers[id] = name
+                            webRtcMesh.onPeerDiscovered(id)
+                        }
+                    }
+                    notifyState()
+                    listener.onPeersChanged()
                 }
             }
 
@@ -258,45 +273,120 @@ class VoiceEngine(
             }
 
             override fun onDisconnected(reason: String) {
-                isConnected = false
-                rxGeneration.incrementAndGet()
-                txGeneration.incrementAndGet()
-                isVoxActive = false
-                abandonGameDuck()
-                webRtcMesh.closeAll()
-                webRtcConnectedPeers.clear()
-                activeTalkers.clear()
-                lastAudioAt.clear()
-                senderBuffers.clear()
-                listener.onRemoteTalking("", false)
-                listener.onConnectionState(false, peers.size, reason)
+                handleTransportDisconnected(reason)
+                if (!released && activeMqttPrefix.isNotEmpty()) {
+                    usingPrivateServer = false
+                    signaling.connect(activeMqttPrefix, myPeerId, activeMqttLwt)
+                }
             }
         }
     )
 
-    fun connect(roomCode: String, nickname: String, roomPin: String = "") {
+    private val signaling = MqttWsSignaling(
+        httpClient = httpClient,
+        listener = object : MqttWsSignaling.Listener {
+            override fun onConnected() {
+                usingPrivateServer = false
+                handleTransportConnected(sendHello = true)
+            }
+
+            override fun onControlMessage(payload: String) {
+                handleControlMessage(payload)
+            }
+
+            override fun onAudioMessage(payload: ByteArray) {
+                handleAudioPacket(payload)
+            }
+
+            override fun onDisconnected(reason: String) {
+                if (!usingPrivateServer) {
+                    handleTransportDisconnected(reason)
+                }
+            }
+        }
+    )
+
+    private fun handleTransportConnected(sendHello: Boolean) {
+        isConnected = true
+        webRtcMesh.initIfNeeded()
+        startRxThread(rxGeneration.incrementAndGet())
+        startWatchdog()
+        if (sendHello) {
+            sendControl(JSONObject().apply {
+                put("type", "hello")
+                put("from", myPeerId)
+                put("name", myNickname)
+            })
+        }
+        notifyState()
+
+        if (voxEnabled) {
+            startVoxMonitorIfNeeded()
+        }
+
+        if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+            listener.onError("صوت الهاتف مكتوم — ارفع صوت الوسائط لسماع أصدقائك")
+        }
+    }
+
+    private fun handleTransportDisconnected(reason: String) {
+        isConnected = false
+        rxGeneration.incrementAndGet()
+        txGeneration.incrementAndGet()
+        isVoxActive = false
+        abandonGameDuck()
+        webRtcMesh.closeAll()
+        webRtcConnectedPeers.clear()
+        activeTalkers.clear()
+        lastAudioAt.clear()
+        senderBuffers.clear()
+        listener.onRemoteTalking("", false)
+        listener.onConnectionState(false, peers.size, reason)
+    }
+
+    private fun loadConfiguredIceServers() {
+        val prefs = appContext.getSharedPreferences(AppConfigStore.PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString("custom_turn_json", "").orEmpty().ifBlank {
+            prefs.getString("remote_ice_servers_json", "").orEmpty()
+        }
+        if (raw.isBlank()) {
+            webRtcMesh.setDynamicIceServers(null)
+            return
+        }
+        try {
+            webRtcMesh.setDynamicIceServers(JSONArray(raw))
+        } catch (_: Throwable) {
+            webRtcMesh.setDynamicIceServers(null)
+        }
+    }
+
+    fun connect(roomCode: String, nickname: String) {
         disconnect()
         myNickname = nickname
         listener.onConnectionState(false, 0, "جاري الاتصال...")
 
         val cleanRoom = roomCode.trim().uppercase().replace(Regex("[^0-9A-Z_-]"), "")
-        val cleanPin = roomPin.trim()
-        val roomKey = if (cleanPin.isEmpty()) {
-            cleanRoom
-        } else {
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest("$cleanRoom:$cleanPin".toByteArray(Charsets.UTF_8))
-            val tag = digest.take(4).joinToString("") { "%02x".format(it) }
-            "${cleanRoom}_$tag"
-        }
-        val prefix = "micgame/v2/$roomKey"
-        val lwt = JSONObject().apply {
+        activeRoomCode = cleanRoom
+        activeMqttPrefix = "micgame/v2/$cleanRoom"
+        activeMqttLwt = JSONObject().apply {
             put("type", "bye")
             put("from", myPeerId)
         }.toString()
 
+        loadConfiguredIceServers()
         webRtcMesh.initIfNeeded()
-        signaling.connect(prefix, myPeerId, lwt)
+
+        val prefs = appContext.getSharedPreferences(AppConfigStore.PREFS_NAME, Context.MODE_PRIVATE)
+        val privateUrl = prefs.getString("custom_signaling_url", "").orEmpty().trim().ifEmpty {
+            prefs.getString("remote_signaling_url", "").orEmpty().trim()
+        }
+
+        usingPrivateServer = false
+        if (privateUrl.startsWith("ws://") || privateUrl.startsWith("wss://")) {
+            privateSignaling.connect(privateUrl, cleanRoom, myPeerId, nickname)
+        } else {
+            signaling.connect(activeMqttPrefix, myPeerId, activeMqttLwt)
+        }
     }
 
     fun updateNickname(nickname: String) {
@@ -524,7 +614,10 @@ class VoiceEngine(
         }
         webRtcMesh.closeAll()
         webRtcConnectedPeers.clear()
+        privateSignaling.disconnect()
         signaling.disconnect()
+        usingPrivateServer = false
+        activeMqttPrefix = ""
         senderBuffers.clear()
         peers.clear()
         mutedPeers.clear()
@@ -544,6 +637,7 @@ class VoiceEngine(
         released = true
         disconnect()
         webRtcMesh.release()
+        privateSignaling.release()
         signaling.release()
         watchdogExecutor.shutdownNow()
         httpClient.dispatcher.executorService.shutdown()
@@ -634,7 +728,7 @@ class VoiceEngine(
                         val packet = ByteArray(10 + encoded.size)
                         System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
                         System.arraycopy(encoded, 0, packet, 10, encoded.size)
-                        signaling.publishAudio(packet)
+                        publishAudioPayload(packet)
                         relayAccumPos = 0
                     }
                 }
@@ -647,7 +741,7 @@ class VoiceEngine(
                     val packet = ByteArray(10 + encoded.size)
                     System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
                     System.arraycopy(encoded, 0, packet, 10, encoded.size)
-                    signaling.publishAudio(packet)
+                    publishAudioPayload(packet)
                 }
             }
         }
@@ -713,7 +807,20 @@ class VoiceEngine(
     }
 
     private fun sendControl(obj: JSONObject) {
-        signaling.publishControl(obj.toString())
+        val raw = obj.toString()
+        if (usingPrivateServer) {
+            privateSignaling.publishControl(raw)
+        } else {
+            signaling.publishControl(raw)
+        }
+    }
+
+    private fun publishAudioPayload(packet: ByteArray) {
+        if (usingPrivateServer) {
+            privateSignaling.publishAudio(packet)
+        } else {
+            signaling.publishAudio(packet)
+        }
     }
 
     private fun handleControlMessage(raw: String) {
@@ -1162,7 +1269,7 @@ class VoiceEngine(
                         val packet = ByteArray(10 + encoded.size)
                         System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
                         System.arraycopy(encoded, 0, packet, 10, encoded.size)
-                        signaling.publishAudio(packet)
+                        publishAudioPayload(packet)
                     } else if (!dtxTrailingSilenceSent) {
                         dtxTrailingSilenceSent = true
                         val silence = ShortArray(readTotal)
@@ -1170,7 +1277,7 @@ class VoiceEngine(
                         val packet = ByteArray(10 + encoded.size)
                         System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
                         System.arraycopy(encoded, 0, packet, 10, encoded.size)
-                        signaling.publishAudio(packet)
+                        publishAudioPayload(packet)
                     }
                 }
             } catch (_: Throwable) {
@@ -1339,7 +1446,9 @@ class VoiceEngine(
         val hdCount = webRtcConnectedPeers.size
         val text = when {
             !isConnected -> "غير متصل"
+            hdCount > 0 && webRtcMesh.hasTurnConfigured() -> "متصل: ${count + 1} • TURN HD"
             hdCount > 0 -> "متصل: ${count + 1} • مباشر HD"
+            usingPrivateServer -> "متصل: ${count + 1} • سيرفر خاص"
             else -> "متصل: ${count + 1}"
         }
         listener.onConnectionState(isConnected, count, text)

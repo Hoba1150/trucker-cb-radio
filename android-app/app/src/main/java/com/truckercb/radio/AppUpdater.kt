@@ -130,10 +130,19 @@ class AppUpdater(private val activity: Activity) {
 
                     json.optJSONObject("config")?.let { cfg ->
                         val prefs = activity.getSharedPreferences("trucker_cb_prefs", Activity.MODE_PRIVATE)
-                        prefs.edit()
+                        val editor = prefs.edit()
                             .putString("remote_subtitle", cfg.optString("subtitle", ""))
                             .putString("remote_announcement", cfg.optString("announcement", ""))
-                            .apply()
+                        if (cfg.has("signalingUrl")) {
+                            editor.putString("remote_signaling_url", cfg.optString("signalingUrl", "").trim())
+                        }
+                        if (cfg.has("joinBaseUrl")) {
+                            editor.putString("remote_join_base_url", cfg.optString("joinBaseUrl", "").trim())
+                        }
+                        cfg.optJSONArray("iceServers")?.let { iceArr ->
+                            editor.putString("remote_ice_servers_json", iceArr.toString())
+                        }
+                        editor.apply()
                     }
 
                     val localCode = getCurrentVersionCode()

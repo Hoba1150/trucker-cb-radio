@@ -32,10 +32,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
 
 class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
@@ -56,7 +52,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         var lastConnected: Boolean = false
 
         const val EXTRA_ROOM_CODE = "room_code"
-        const val EXTRA_ROOM_PIN = "room_pin"
         const val EXTRA_NICKNAME = "nickname"
         const val EXTRA_MIC_MODE = "mic_mode" // 0=PTT, 1=Toggle, 2=VOX
         const val EXTRA_TOGGLE_MODE = "toggle_mode"
@@ -98,7 +93,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var peersExpiresAtMs: Long = 0L
 
     private var radialMenuView: View? = null
-    private var radialCenterTooltip: TextView? = null
     private var radialAutoDismissRunnable: Runnable? = null
     private var radialExpiresAtMs: Long = 0L
 
@@ -120,7 +114,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var currentRoomCode = ""
-    private var currentRoomPin = ""
     private var currentNickname = ""
     private var micMode = 0 // 0=PTT, 1=Toggle, 2=VOX
     private var isTransmitting = false
@@ -135,8 +128,10 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
     private var activeAlerts: List<AppConfigStore.AlertItem> = emptyList()
 
     private val emojiList = listOf(
-        "👍", "😂", "🔥", "👏", "🫡", "❤️", "😎", "🤣",
-        "💪", "👌", "🥳", "😮", "😭", "😡", "🙏", "🎮"
+        "👍", "🔥", "😂", "❤️", "😎", "👏", "🫡", "🤣", "💪",
+        "👌", "🥳", "🤯", "😮", "😭", "😡", "💀", "🙏", "🎮",
+        "🏆", "🎯", "⚔️", "🛡️", "💥", "⚡", "🚗", "🚛", "🚨",
+        "⛽", "🔧", "🏁", "🆘", "👀", "🤫", "🤝", "✌️", "💯"
     )
 
     @Volatile
@@ -195,20 +190,18 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
 
         val roomCode = intent.getStringExtra(EXTRA_ROOM_CODE) ?: return START_NOT_STICKY
-        val roomPin = intent.getStringExtra(EXTRA_ROOM_PIN) ?: ""
         val nickname = intent.getStringExtra(EXTRA_NICKNAME) ?: "لاعب"
 
         val wasEmptyRoom = currentRoomCode.isEmpty()
-        if (currentRoomCode == roomCode && currentRoomPin == roomPin && (isConnected || lastStatusText == "جاري الاتصال...")) {
+        if (currentRoomCode == roomCode && (isConnected || lastStatusText == "جاري الاتصال...")) {
             if (currentNickname != nickname) {
                 currentNickname = nickname
                 voiceEngine.updateNickname(nickname)
             }
         } else {
             currentRoomCode = roomCode
-            currentRoomPin = roomPin
             currentNickname = nickname
-            voiceEngine.connect(roomCode, nickname, roomPin)
+            voiceEngine.connect(roomCode, nickname)
         }
         if (wasEmptyRoom) {
             startForegroundCompat()
@@ -482,7 +475,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.LEFT
             x = prefs.getInt("overlay_x", 40)
             y = prefs.getInt("overlay_y", 180)
         }
@@ -718,7 +711,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         }
         scroll.addView(row)
 
-        val maxTrayW = (240 * d).toInt()
+        val maxTrayW = (256 * d).toInt()
         wrapper.addView(scroll, LinearLayout.LayoutParams(maxTrayW, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         val closeBtn = TextView(this).apply {
@@ -750,7 +743,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.LEFT
             x = targetX
             y = targetY
         }
@@ -832,7 +825,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.LEFT
             x = targetX
             y = targetY
         }
@@ -1033,133 +1026,42 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         removeOverlayViewSafely(view)
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun setupRadialPingTrigger() {
         val trigger = btnPingRadial ?: return
-        val density = resources.displayMetrics.density
-        val dragSlopPx = 12f * density
-        var downX = 0f
-        var downY = 0f
-        var swiping = false
-        var selectedIdx = -1
-        var itemViews: List<TextView> = emptyList()
-
-        trigger.setOnTouchListener { v, event ->
-            v.parent?.requestDisallowInterceptTouchEvent(true)
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    dismissEmojiPopup()
-                    dismissPeersPopup()
-                    activeAlerts = AppConfigStore.loadAlerts(this)
-                    downX = event.rawX
-                    downY = event.rawY
-                    swiping = false
-                    selectedIdx = -1
-                    if (radialMenuView != null) {
-                        dismissRadialMenu()
-                        return@setOnTouchListener true
-                    }
-                    itemViews = showRadialMenu(downX, downY)
-                    true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    if (!swiping && hypot(dx.toDouble(), dy.toDouble()) > dragSlopPx) {
-                        swiping = true
-                    }
-                    if (swiping && itemViews.isNotEmpty()) {
-                        selectedIdx = findNearestRadialIndex(event.rawX, event.rawY, itemViews)
-                        highlightRadialItems(itemViews, selectedIdx)
-                    }
-                    true
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    if (swiping) {
-                        if (selectedIdx in activeAlerts.indices) {
-                            triggerConvoyPing(activeAlerts[selectedIdx])
-                        }
-                        dismissRadialMenu()
-                    }
-                    true
-                }
-
-                MotionEvent.ACTION_CANCEL -> {
-                    dismissRadialMenu()
-                    true
-                }
-
-                else -> false
-            }
-        }
-    }
-
-    private fun findNearestRadialIndex(rawX: Float, rawY: Float, items: List<TextView>): Int {
-        val loc = IntArray(2)
-        var bestIdx = -1
-        var bestDist = 44f * resources.displayMetrics.density
-        for (i in items.indices) {
-            items[i].getLocationOnScreen(loc)
-            val cx = loc[0] + items[i].width / 2f
-            val cy = loc[1] + items[i].height / 2f
-            val dist = hypot((rawX - cx).toDouble(), (rawY - cy).toDouble()).toFloat()
-            if (dist < bestDist) {
-                bestDist = dist
-                bestIdx = i
-            }
-        }
-        return bestIdx
-    }
-
-    private fun highlightRadialItems(items: List<TextView>, selectedIdx: Int) {
-        val density = resources.displayMetrics.density
-        for (i in items.indices) {
-            if (i >= activeAlerts.size) break
-            val item = activeAlerts[i]
-            val selected = i == selectedIdx
-            val bg = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor(if (selected) item.colorHex else "#E61E2229"))
-                setStroke((1.5f * density).toInt(), Color.parseColor(item.colorHex))
-            }
-            items[i].background = bg
-            items[i].scaleX = if (selected) 1.24f else 1.0f
-            items[i].scaleY = if (selected) 1.24f else 1.0f
-        }
-        radialCenterTooltip?.let { tip ->
-            if (selectedIdx in activeAlerts.indices) {
-                val sel = activeAlerts[selectedIdx]
-                tip.text = "${sel.emoji} ${sel.label}"
-                tip.setTextColor(Color.WHITE)
+        trigger.setOnClickListener {
+            dismissEmojiPopup()
+            dismissPeersPopup()
+            activeAlerts = AppConfigStore.loadAlerts(this)
+            if (radialMenuView != null) {
+                dismissRadialMenu()
             } else {
-                tip.text = "✕"
-                tip.setTextColor(Color.parseColor("#FF5252"))
+                showAlertsPopupCard()
             }
         }
     }
 
     /**
-     * Uses FrameLayout margin positioning (instead of translationX/Y) so click hit-testing
-     * works reliably across all Android OEMs, plus FLAG_WATCH_OUTSIDE_TOUCH + auto-dismiss.
+     * Clean, strictly-ordered 2-column Tactical Alerts Popup Card (RTL-safe, zero overlapping).
      */
     @SuppressLint("ClickableViewAccessibility")
-    private fun showRadialMenu(anchorRawX: Float, anchorRawY: Float): List<TextView> {
+    private fun showAlertsPopupCard() {
         dismissRadialMenu()
-        if (isDestroying || !Settings.canDrawOverlays(this)) return emptyList()
+        if (isDestroying || !Settings.canDrawOverlays(this)) return
 
-        val alerts = activeAlerts.ifEmpty { AppConfigStore.loadAlerts(this) }
-        val density = resources.displayMetrics.density
-        val count = alerts.size.coerceIn(1, AppConfigStore.MAX_ALERTS)
-        val radiusPx = (if (count > 6) 72f else 62f) * density
-        val itemSizePx = (36 * density).toInt()
-        val containerSizePx = (radiusPx * 2 + itemSizePx + 24 * density).toInt()
-        val centerOffset = (containerSizePx - itemSizePx) / 2f
+        val alerts = activeAlerts.ifEmpty { AppConfigStore.loadAlerts(this) }.take(AppConfigStore.MAX_ALERTS)
+        val d = resources.displayMetrics.density
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val popupW = (264 * d).toInt().coerceAtMost((screenW - 24 * d).toInt().coerceAtLeast(180))
 
-        val container = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((10 * d).toInt(), (9 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 18f * d
+                setColor(Color.parseColor("#EB151A23"))
+                setStroke((1.5f * d).toInt(), accentColor)
+            }
             setOnTouchListener { _, ev ->
                 if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
                     dismissRadialMenu()
@@ -1170,82 +1072,111 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             }
         }
 
-        val centerBtn = TextView(this).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((2 * d).toInt(), 0, (2 * d).toInt(), (7 * d).toInt())
+        }
+        val titleTv = TextView(this).apply {
+            text = "⚡ تنبيهات سريعة (${alerts.size})"
+            setTextColor(accentColor)
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeTv = TextView(this).apply {
             text = "✕"
-            textSize = 13f
+            textSize = 14f
             isClickable = true
             setTextColor(Color.parseColor("#FF5252"))
-            gravity = Gravity.CENTER
-            maxLines = 2
-            setPadding((9 * density).toInt(), (5 * density).toInt(), (9 * density).toInt(), (5 * density).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = 18f * density
-                setColor(Color.parseColor("#EE121417"))
-                setStroke((1.5f * density).toInt(), Color.parseColor("#55FFFFFF"))
-            }
+            setPadding((8 * d).toInt(), (2 * d).toInt(), (4 * d).toInt(), (2 * d).toInt())
             setOnClickListener { dismissRadialMenu() }
         }
-        radialCenterTooltip = centerBtn
-        container.addView(
-            centerBtn,
-            FrameLayout.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER
-            }
-        )
+        header.addView(titleTv)
+        header.addView(closeTv)
+        card.addView(header)
 
-        val itemViews = mutableListOf<TextView>()
-        for (i in 0 until count) {
-            val ping = alerts[i]
-            val angle = -PI / 2.0 + (2.0 * PI * i / count)
-            val marginLeft = (centerOffset + cos(angle) * radiusPx).toInt()
-            val marginTop = (centerOffset + sin(angle) * radiusPx).toInt()
-
-            val tv = TextView(this).apply {
-                text = ping.emoji
-                textSize = 15f
-                isClickable = true
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#EB181D26"))
-                    setStroke((1.5f * density).toInt(), Color.parseColor(ping.colorHex))
-                }
-                setOnClickListener {
-                    dismissRadialMenu()
-                    triggerConvoyPing(ping)
+        val rows = alerts.chunked(2)
+        for ((rowIdx, pair) in rows.withIndex()) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (rowIdx < rows.lastIndex) bottomMargin = (6 * d).toInt()
                 }
             }
-            val lp = FrameLayout.LayoutParams(itemSizePx, itemSizePx).apply {
-                gravity = Gravity.TOP or Gravity.START
-                leftMargin = marginLeft
-                topMargin = marginTop
+            for ((colIdx, ping) in pair.withIndex()) {
+                val borderClr = try {
+                    Color.parseColor(ping.colorHex)
+                } catch (_: Throwable) {
+                    accentColor
+                }
+                val pill = TextView(this).apply {
+                    text = "${ping.emoji} ${ping.label}"
+                    textSize = 11.5f
+                    setTextColor(Color.WHITE)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    setPadding((8 * d).toInt(), (7 * d).toInt(), (8 * d).toInt(), (7 * d).toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = 12f * d
+                        setColor(Color.parseColor("#1D232E"))
+                        setStroke((1.3f * d).toInt(), borderClr)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f
+                    ).apply {
+                        if (colIdx == 0) marginEnd = (6 * d).toInt()
+                    }
+                    setOnClickListener {
+                        dismissRadialMenu()
+                        triggerConvoyPing(ping)
+                    }
+                }
+                rowLayout.addView(pill)
             }
-            container.addView(tv, lp)
-            itemViews.add(tv)
+            if (pair.size == 1) {
+                rowLayout.addView(
+                    View(this),
+                    LinearLayout.LayoutParams(0, 1, 1f)
+                )
+            }
+            card.addView(rowLayout)
         }
 
-        val screenW = resources.displayMetrics.widthPixels
-        val screenH = resources.displayMetrics.heightPixels
+        val ovH = overlayView?.height ?: (110 * d).toInt()
+        val estH = ((46 + rows.size * 42) * d).toInt()
+        val showAbove = layoutParams.y + ovH + estH + (14 * d) > screenH
+        val targetY = if (showAbove) {
+            (layoutParams.y - estH - (6 * d).toInt()).coerceAtLeast(16)
+        } else {
+            layoutParams.y + ovH + (6 * d).toInt()
+        }
+        val targetX = layoutParams.x.coerceIn(12, (screenW - popupW - 12).coerceAtLeast(12))
+
         val params = WindowManager.LayoutParams(
-            containerSizePx,
-            containerSizePx,
+            popupW,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (anchorRawX - containerSizePx / 2f).toInt().coerceIn(4, (screenW - containerSizePx - 4).coerceAtLeast(4))
-            y = (anchorRawY - containerSizePx / 2f).toInt().coerceIn(4, (screenH - containerSizePx - 4).coerceAtLeast(4))
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = targetX
+            y = targetY
         }
 
-        radialMenuView = container
+        radialMenuView = card
         try {
-            windowManager.addView(container, params)
+            windowManager.addView(card, params)
 
             val autoDismiss = Runnable { dismissRadialMenu() }
             radialAutoDismissRunnable = autoDismiss
@@ -1254,10 +1185,8 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
             scheduleExpirySweeper()
         } catch (_: Throwable) {
             radialMenuView = null
-            radialCenterTooltip = null
             radialExpiresAtMs = 0L
         }
-        return itemViews
     }
 
     private fun dismissRadialMenu() {
@@ -1266,7 +1195,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         radialExpiresAtMs = 0L
         val view = radialMenuView
         radialMenuView = null
-        radialCenterTooltip = null
         removeOverlayViewSafely(view)
     }
 

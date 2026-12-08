@@ -1,10 +1,13 @@
 {
-  "versionCode": 18,
-  "versionName": "1.5.0",
+  "versionCode": 19,
+  "versionName": "1.6.0",
   "apkUrl": "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk",
-  "notes": "Mic Game 1.5.0: نظام اتصال هجين فوري (WebRTC UDP + Opus + NetEQ) للقضاء على تقطيع الصوت، كلمة سر اختيارية للغرف وروابط انضمام مباشر، التحكم بصوت كل لاعب (0%-200%)، إيقاف تلقائي أثناء المكالمات وحماية البطارية، ومعالجة بقاء القوائم والتنبيهات نهائياً على كل هواتف الأندرويد.",
+  "notes": "Mic Game 1.6.0: ترتيب قائمة التحذيرات بشكل شبكي منظم بدون تداخل، تفعيل روابط مشاركة HTTPS قابلة للضغط تفتح القناة مباشرة، إلغاء الرقم السري للغرف، زيادة الإيموجي لـ 36 إيموجي، ودعم خوادم TURN والسيرفر الخاص مع احتياطي HiveMQ.",
   "config": {
     "subtitle": "تواصل صوتي فوري ونقي فوق جميع الألعاب",
-    "announcement": ""
+    "announcement": "",
+    "signalingUrl": "",
+    "joinBaseUrl": "https://hoba1150.github.io/trucker-cb-radio",
+    "iceServers": []
   }
 }
