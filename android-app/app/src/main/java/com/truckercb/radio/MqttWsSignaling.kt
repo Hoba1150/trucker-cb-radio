@@ -14,8 +14,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Minimal MQTT 3.1.1 over WebSocket transport pinned to the HiveMQ cluster
- * (WSS 8884 -> WS 8000 -> auto-retry) so every user in a room always reaches
- * the exact same broker cluster without silent isolation.
+ * (WSS 8884 -> WS 8000 -> fast auto-retry) so every user in a room always reaches
+ * the exact same signaling cluster for WebRTC handshake & fallback relay.
  */
 class MqttWsSignaling(
     private val httpClient: OkHttpClient,
@@ -35,7 +35,10 @@ class MqttWsSignaling(
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var pingTask: ScheduledFuture<*>? = null
     private var reconnectTask: ScheduledFuture<*>? = null
+    @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var activeGen = 0
     private var ctrlTopic: String = ""
     private var audioTopic: String = ""
     private var clientId: String = ""
@@ -47,22 +50,30 @@ class MqttWsSignaling(
     fun connect(roomPrefix: String, peerId: String, lwtPayload: String) {
         closedByUser = false
         reconnectTask?.cancel(false)
+        stopPing()
+        try {
+            webSocket?.close(1000, "reconnect")
+        } catch (_: Throwable) {
+        }
+        webSocket = null
+
+        val myGen = ++activeGen
         ctrlTopic = "$roomPrefix/ctrl"
         audioTopic = "$roomPrefix/aud"
         clientId = "mg_${peerId}_${System.currentTimeMillis() % 10000}"
         willPayload = lwtPayload
         brokerIndex = 0
-        connectNextBroker()
+        connectNextBroker(myGen)
     }
 
-    private fun connectNextBroker() {
-        if (closedByUser) return
+    private fun connectNextBroker(gen: Int) {
+        if (closedByUser || gen != activeGen) return
         if (brokerIndex >= brokers.size) {
             listener.onDisconnected("إعادة المحاولة...")
             brokerIndex = 0
             reconnectTask = scheduler.schedule({
-                if (!closedByUser) connectNextBroker()
-            }, 2500, TimeUnit.MILLISECONDS)
+                if (!closedByUser && gen == activeGen) connectNextBroker(gen)
+            }, 1500, TimeUnit.MILLISECONDS)
             return
         }
         val url = brokers[brokerIndex++]
@@ -73,28 +84,36 @@ class MqttWsSignaling(
 
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (closedByUser || gen != activeGen) {
+                    webSocket.close(1000, "stale")
+                    return
+                }
                 webSocket.send(buildConnectPacket(clientId, ctrlTopic, willPayload).toByteString())
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                parseMqttPackets(bytes.toByteArray())
+                if (!closedByUser && gen == activeGen) {
+                    parseMqttPackets(bytes.toByteArray())
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (gen != activeGen) return
                 stopPing()
                 if (!closedByUser) {
-                    connectNextBroker()
+                    connectNextBroker(gen)
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (gen != activeGen) return
                 stopPing()
                 if (!closedByUser) {
                     listener.onDisconnected("انقطع الاتصال - إعادة الربط...")
                     brokerIndex = 0
                     reconnectTask = scheduler.schedule({
-                        if (!closedByUser) connectNextBroker()
-                    }, 1500, TimeUnit.MILLISECONDS)
+                        if (!closedByUser && gen == activeGen) connectNextBroker(gen)
+                    }, 1000, TimeUnit.MILLISECONDS)
                 }
             }
         })
@@ -108,13 +127,14 @@ class MqttWsSignaling(
     fun publishAudio(payload: ByteArray) {
         if (audioTopic.isEmpty()) return
         val ws = webSocket ?: return
-        // Drop stale audio frames if WebSocket send queue is backed up (>16KB) to keep latency low
+        // Drop stale fallback frames if WebSocket send queue is backed up (>16KB) to keep latency low
         if (ws.queueSize() > 16_000L) return
         ws.send(buildPublishPacket(audioTopic, payload).toByteString())
     }
 
     fun disconnect() {
         closedByUser = true
+        activeGen++
         reconnectTask?.cancel(false)
         stopPing()
         try {

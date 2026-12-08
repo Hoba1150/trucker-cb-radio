@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var etNickname: EditText
     private lateinit var etRoomCode: EditText
+    private lateinit var etRoomPin: EditText
     private lateinit var btnGenerateRoom: Button
     private lateinit var btnConnectToggle: Button
     private lateinit var btnStartRadio: Button
@@ -121,6 +122,7 @@ class MainActivity : AppCompatActivity() {
 
         etNickname = findViewById(R.id.etNickname)
         etRoomCode = findViewById(R.id.etRoomCode)
+        etRoomPin = findViewById(R.id.etRoomPin)
         btnGenerateRoom = findViewById(R.id.btnGenerateRoom)
         btnConnectToggle = findViewById(R.id.btnConnectToggle)
         btnStartRadio = findViewById(R.id.btnStartRadio)
@@ -156,6 +158,8 @@ class MainActivity : AppCompatActivity() {
         etNickname.setText(prefs.getString("nickname", "لاعب 1"))
         val savedRoom = prefs.getString("room", "4829") ?: "4829"
         etRoomCode.setText(savedRoom.filter { it.isDigit() }.take(4).padStart(4, '0'))
+        etRoomPin.setText(prefs.getString("room_pin", ""))
+        handleIncomingDeepLink(intent)
 
         val remoteSubtitle = prefs.getString("remote_subtitle", "").orEmpty()
         if (remoteSubtitle.isNotBlank()) {
@@ -215,14 +219,23 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "أدخل كود من 4 أرقام أولاً", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
+            val pin = etRoomPin.text.toString().trim()
+            val link = buildString {
+                append("micgame://join?room=").append(code)
+                if (pin.isNotEmpty()) {
+                    append("&pin=").append(Uri.encode(pin))
+                }
+            }
+            val msg = buildString {
+                append("انضم معي في قناة Mic Game رقم ($code)")
+                if (pin.isNotEmpty()) append(" • كلمة السر: $pin")
+                append("\nاضغط للانضمام المباشر:\n").append(link)
+            }
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "انضم معي في قناة الصوت رقم ($code) عبر تطبيق Mic Game!"
-                )
+                putExtra(Intent.EXTRA_TEXT, msg)
             }
-            startActivity(Intent.createChooser(shareIntent, "مشاركة كود القناة"))
+            startActivity(Intent.createChooser(shareIntent, "مشاركة رابط القناة"))
         }
 
         btnConnectToggle.setOnClickListener {
@@ -334,6 +347,7 @@ class MainActivity : AppCompatActivity() {
         styleRoundedCard(findViewById(R.id.menuAbout), currentSurfaceColor, 14f)
         styleRoundedCard(etNickname, currentBgColor, 14f)
         styleRoundedCard(etRoomCode, currentBgColor, 14f)
+        styleRoundedCard(etRoomPin, currentBgColor, 14f)
 
         btnOpenMenu.backgroundTintList = ColorStateList.valueOf(currentSurfaceColor)
         tvAppTitle.setTextColor(currentAccentColor)
@@ -422,6 +436,29 @@ class MainActivity : AppCompatActivity() {
         refreshRecentRooms()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingDeepLink(intent)
+    }
+
+    private fun handleIncomingDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "micgame" || data.host != "join") return
+        val room = data.getQueryParameter("room")?.filter { it.isDigit() }?.take(4) ?: return
+        if (room.length != 4) return
+        val pin = data.getQueryParameter("pin")?.trim().orEmpty()
+
+        if (WalkieOverlayService.isRunning) {
+            stopService(Intent(this, WalkieOverlayService::class.java))
+            updateConnectionUi(false, "غير متصل")
+        }
+        etRoomCode.setText(room)
+        etRoomPin.setText(pin)
+        Toast.makeText(this, "🔗 تم فتح رابط القناة $room", Toast.LENGTH_SHORT).show()
+        startRadioIfPermitted(minimizeApp = false)
+    }
+
     override fun onStart() {
         super.onStart()
         val filter = IntentFilter(WalkieOverlayService.ACTION_STATE_CHANGED)
@@ -447,12 +484,14 @@ class MainActivity : AppCompatActivity() {
                 Color.parseColor(if (connected) "#00E676" else "#FFCC80")
             )
             etRoomCode.isEnabled = false
+            etRoomPin.isEnabled = false
         } else {
             btnConnectToggle.text = "🔗 اتصال بالقناة"
             btnConnectToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#00C853"))
             btnStartRadio.text = "🚀 اتصال وإظهار المايك العائم"
             tvConnectionStatus.setTextColor(Color.parseColor("#9E9E9E"))
             etRoomCode.isEnabled = true
+            etRoomPin.isEnabled = true
         }
     }
 
@@ -509,6 +548,7 @@ class MainActivity : AppCompatActivity() {
         prefs.edit()
             .putString("nickname", etNickname.text.toString().trim().ifEmpty { "لاعب" })
             .putString("room", etRoomCode.text.toString().trim())
+            .putString("room_pin", etRoomPin.text.toString().trim())
             .putInt("mic_mode", selectedMicMode())
             .putBoolean("toggle_mode", rbToggle.isChecked)
             .putBoolean("radio_effect", cbRadioEffect.isChecked)
@@ -563,6 +603,7 @@ class MainActivity : AppCompatActivity() {
 
         val nickname = etNickname.text.toString().trim().ifEmpty { "لاعب" }
         val roomCode = etRoomCode.text.toString().trim()
+        val roomPin = etRoomPin.text.toString().trim()
 
         if (roomCode.length != 4 || !roomCode.all { it.isDigit() }) {
             Toast.makeText(this, "كود القناة يجب أن يكون 4 أرقام بالضبط", Toast.LENGTH_SHORT).show()
@@ -574,6 +615,7 @@ class MainActivity : AppCompatActivity() {
 
         val serviceIntent = Intent(this, WalkieOverlayService::class.java).apply {
             putExtra(WalkieOverlayService.EXTRA_ROOM_CODE, roomCode)
+            putExtra(WalkieOverlayService.EXTRA_ROOM_PIN, roomPin)
             putExtra(WalkieOverlayService.EXTRA_NICKNAME, nickname)
             putExtra(WalkieOverlayService.EXTRA_MIC_MODE, selectedMicMode())
             putExtra(WalkieOverlayService.EXTRA_RADIO_EFFECT, cbRadioEffect.isChecked)

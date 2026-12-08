@@ -1,11 +1,16 @@
 package com.truckercb.radio
 
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -25,6 +30,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cardTheme: LinearLayout
     private lateinit var cardCustomSounds: LinearLayout
     private lateinit var cardCustomAlerts: LinearLayout
+    private lateinit var cardBatteryGuard: LinearLayout
+    private lateinit var btnBatteryGuard: Button
+    private lateinit var tvBatteryStatus: TextView
     private lateinit var tvSettingsTitle: TextView
     private lateinit var btnBack: Button
 
@@ -66,6 +74,9 @@ class SettingsActivity : AppCompatActivity() {
         cardTheme = findViewById(R.id.cardTheme)
         cardCustomSounds = findViewById(R.id.cardCustomSounds)
         cardCustomAlerts = findViewById(R.id.cardCustomAlerts)
+        cardBatteryGuard = findViewById(R.id.cardBatteryGuard)
+        btnBatteryGuard = findViewById(R.id.btnBatteryGuard)
+        tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
         tvSettingsTitle = findViewById(R.id.tvSettingsTitle)
         btnBack = findViewById(R.id.btnBackSettings)
 
@@ -83,6 +94,56 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnOpenCustomAlerts).setOnClickListener {
             showCustomAlertsDialog()
+        }
+        btnBatteryGuard.setOnClickListener {
+            openBatteryOptimizationPrompt()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshBatteryGuardState()
+    }
+
+    private fun refreshBatteryGuardState() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            val ignoring = pm.isIgnoringBatteryOptimizations(packageName)
+            if (ignoring) {
+                btnBatteryGuard.text = "✅ التطبيق محمي بالفعل من توفير البطارية"
+                btnBatteryGuard.setTextColor(Color.parseColor("#00E676"))
+                tvBatteryStatus.text = "النظام لن يغلق المايك العائم أثناء اللعب، ويتم تعليق الصوت تلقائياً عند ورود المكالمات."
+            } else {
+                btnBatteryGuard.text = "🔋 تفعيل استثناء توفير البطارية"
+                btnBatteryGuard.setTextColor(Color.parseColor("#FFCC80"))
+                tvBatteryStatus.text = "موصى به لهواتف شاومي وأوبو وسامسونج لمنع إيقاف الصوت في الخلفية، مع تعليق تلقائي للمكالمات."
+            }
+        } else {
+            btnBatteryGuard.visibility = View.GONE
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun openBatteryOptimizationPrompt() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            Toast.makeText(this, "الحماية مفعّلة بالفعل ✅", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Throwable) {
+                Toast.makeText(this, "افتح إعدادات البطارية من إعدادات الهاتف واستثنِ Mic Game", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -127,7 +188,7 @@ class SettingsActivity : AppCompatActivity() {
         val d = resources.displayMetrics.density
         window.statusBarColor = bgColor
         settingsScroll.setBackgroundColor(bgColor)
-        for (card in listOf(cardTheme, cardCustomSounds, cardCustomAlerts)) {
+        for (card in listOf(cardTheme, cardCustomSounds, cardCustomAlerts, cardBatteryGuard)) {
             card.background = GradientDrawable().apply {
                 cornerRadius = 18f * d
                 setColor(surfaceColor)

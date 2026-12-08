@@ -199,6 +199,23 @@
                         android:textSize="17sp" />
                 </LinearLayout>
 
+                <!-- Optional Room PIN Lock -->
+                <EditText
+                    android:id="@+id/etRoomPin"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_input_modern"
+                    android:hint="🔒 كلمة سر الغرفة (اختياري لخصوصية أعلى)"
+                    android:inputType="textPassword"
+                    android:maxLength="12"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:singleLine="true"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#607D8B"
+                    android:textSize="12.5sp" />
+
                 <!-- Recent Room Chips -->
                 <LinearLayout
                     android:id="@+id/recentRoomsRow"
