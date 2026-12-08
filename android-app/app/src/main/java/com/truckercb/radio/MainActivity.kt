@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -35,7 +36,7 @@ import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
 
-    private val prefs by lazy { getSharedPreferences("trucker_cb_prefs", MODE_PRIVATE) }
+    private val prefs by lazy { getSharedPreferences(AppConfigStore.PREFS_NAME, MODE_PRIVATE) }
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var mainScroll: ScrollView
@@ -51,6 +52,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSalawatBanner: TextView
     private lateinit var btnOpenMenu: Button
     private lateinit var btnMainTestAudio: Button
+    private lateinit var btnCustomizeSounds: Button
+    private lateinit var btnCustomizeAlerts: Button
     private lateinit var previewOverlayBtn: LinearLayout
 
     private lateinit var etNickname: EditText
@@ -61,7 +64,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvConnectionStatus: TextView
     private lateinit var rbPtt: RadioButton
     private lateinit var rbToggle: RadioButton
+    private lateinit var rbVox: RadioButton
     private lateinit var rgMode: RadioGroup
+    private lateinit var cbLowData: CheckBox
     private lateinit var cbRadioEffect: CheckBox
     private lateinit var cbDuckGame: CheckBox
     private lateinit var cbEffects: CheckBox
@@ -84,6 +89,26 @@ class MainActivity : AppCompatActivity() {
     private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingMinimizeAfterConnect: Boolean = false
     private var suppressControlCallbacks: Boolean = false
+
+    private var pendingSoundSlot: AppConfigStore.SoundSlot? = null
+    private var soundsDialogRef: AlertDialog? = null
+
+    private val pickAudioLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val slot = pendingSoundSlot ?: return@registerForActivityResult
+        pendingSoundSlot = null
+        if (uri == null) return@registerForActivityResult
+        val imported = AppConfigStore.importCustomSound(this, slot, uri)
+        if (imported != null) {
+            Toast.makeText(this, "تم تعيين ${slot.title}: $imported", Toast.LENGTH_SHORT).show()
+            notifyOverlayReloadConfig()
+            soundsDialogRef?.dismiss()
+            showCustomSoundsDialog()
+        } else {
+            Toast.makeText(this, "تعذر قراءة الملف الصوتي المختار", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -116,6 +141,8 @@ class MainActivity : AppCompatActivity() {
         tvSalawatBanner = findViewById(R.id.tvSalawatBanner)
         btnOpenMenu = findViewById(R.id.btnOpenMenu)
         btnMainTestAudio = findViewById(R.id.btnMainTestAudio)
+        btnCustomizeSounds = findViewById(R.id.btnCustomizeSounds)
+        btnCustomizeAlerts = findViewById(R.id.btnCustomizeAlerts)
         previewOverlayBtn = findViewById(R.id.previewOverlayBtn)
 
         etNickname = findViewById(R.id.etNickname)
@@ -127,6 +154,8 @@ class MainActivity : AppCompatActivity() {
         rgMode = findViewById(R.id.rgMode)
         rbPtt = findViewById(R.id.rbPtt)
         rbToggle = findViewById(R.id.rbToggle)
+        rbVox = findViewById(R.id.rbVox)
+        cbLowData = findViewById(R.id.cbLowData)
         cbRadioEffect = findViewById(R.id.cbRadioEffect)
         cbDuckGame = findViewById(R.id.cbDuckGame)
         cbEffects = findViewById(R.id.cbEffects)
@@ -144,9 +173,9 @@ class MainActivity : AppCompatActivity() {
         tvOverlayAlpha = findViewById(R.id.tvOverlayAlpha)
 
         val versionName = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.1.1"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.0"
         } catch (_: Throwable) {
-            "1.1.1"
+            "1.3.0"
         }
         findViewById<TextView>(R.id.tvVersionBadge).text = versionName
         findViewById<TextView>(R.id.tvDrawerVersion).text = "الإصدار $versionName"
@@ -178,6 +207,11 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("audio_panel_expanded", isNowExpanded).apply()
         }
 
+        setupPresets()
+
+        btnCustomizeSounds.setOnClickListener { showCustomSoundsDialog() }
+        btnCustomizeAlerts.setOnClickListener { showCustomAlertsDialog() }
+
         btnMainTestAudio.setOnClickListener {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
@@ -189,7 +223,7 @@ class MainActivity : AppCompatActivity() {
             VoiceEngine.runSelfTest(gain, cbRadioEffect.isChecked) {
                 runOnUiThread {
                     btnMainTestAudio.isEnabled = true
-                    btnMainTestAudio.text = "🎧 تجربة المايك وتأثير اللاسلكي (2 ثانية)"
+                    btnMainTestAudio.text = "🎧 تجربة المايك وتأثير الصوت (2 ثانية)"
                 }
             }
         }
@@ -243,15 +277,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupPresets() {
+        findViewById<Button>(R.id.btnPresetShooter).setOnClickListener {
+            applyPreset(micMode = 2, lowData = false, radio = false, staticNoise = false, msg = "تم تفعيل نمط ألعاب القتال (صوت HD نقي + VOX)")
+        }
+        findViewById<Button>(R.id.btnPresetSim).setOnClickListener {
+            applyPreset(micMode = 0, lowData = true, radio = true, staticNoise = true, msg = "تم تفعيل نمط المحاكيات (لاسلكي CB + PTT)")
+        }
+        findViewById<Button>(R.id.btnPresetWeakNet).setOnClickListener {
+            applyPreset(micMode = 0, lowData = true, radio = false, staticNoise = false, msg = "تم تفعيل نمط الإنترنت الضعيف (توفير فائق 8kHz)")
+        }
+    }
+
+    private fun applyPreset(micMode: Int, lowData: Boolean, radio: Boolean, staticNoise: Boolean, msg: String) {
+        suppressControlCallbacks = true
+        rbPtt.isChecked = micMode == 0
+        rbToggle.isChecked = micMode == 1
+        rbVox.isChecked = micMode == 2
+        cbLowData.isChecked = lowData
+        cbRadioEffect.isChecked = radio
+        cbStatic.isChecked = staticNoise
+        cbNoiseGate.isChecked = true
+        suppressControlCallbacks = false
+        saveAllPrefs()
+        pushLiveSettings()
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
     override fun onResume() {
         super.onResume()
         suppressControlCallbacks = true
-        rbToggle.isChecked = prefs.getBoolean("toggle_mode", false)
-        rbPtt.isChecked = !rbToggle.isChecked
-        cbRadioEffect.isChecked = prefs.getBoolean("radio_effect", true)
+        val savedMode = prefs.getInt("mic_mode", if (prefs.getBoolean("toggle_mode", false)) 1 else 0)
+        rbPtt.isChecked = savedMode == 0
+        rbToggle.isChecked = savedMode == 1
+        rbVox.isChecked = savedMode == 2
+        cbLowData.isChecked = prefs.getBoolean("low_data", true)
+        cbRadioEffect.isChecked = prefs.getBoolean("radio_effect", false)
         cbDuckGame.isChecked = prefs.getBoolean("duck_game", true)
         cbEffects.isChecked = prefs.getBoolean("effects", true)
-        cbStatic.isChecked = prefs.getBoolean("static", true)
+        cbStatic.isChecked = prefs.getBoolean("static", false)
         cbNoiseGate.isChecked = prefs.getBoolean("noise_gate", true)
 
         sbMicVolume.progress = prefs.getInt("mic_vol_prog", 80)
@@ -272,6 +336,288 @@ class MainActivity : AppCompatActivity() {
             lastAutoUpdateCheckMs = now
             AppUpdater(this).checkForUpdates(manualCheck = false)
         }
+    }
+
+    private fun showCustomSoundsDialog() {
+        val d = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * d).toInt(), (12 * d).toInt(), (18 * d).toInt(), (8 * d).toInt())
+        }
+        val previewEngine = RadioSoundEngine(this)
+
+        for (slot in AppConfigStore.SoundSlot.values()) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 12f * d
+                    setColor(Color.parseColor("#1E2430"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * d).toInt() }
+            }
+
+            val titleTv = TextView(this).apply {
+                text = slot.title
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val currentLabel = TextView(this).apply {
+                text = "الحالي: ${AppConfigStore.getCustomSoundLabel(this@MainActivity, slot)}"
+                setTextColor(Color.parseColor("#90A4AE"))
+                textSize = 12f
+                setPadding(0, (2 * d).toInt(), 0, (6 * d).toInt())
+            }
+
+            val btns = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val pickBtn = Button(this).apply {
+                text = "📂 اختيار صوت"
+                textSize = 11f
+                setOnClickListener {
+                    pendingSoundSlot = slot
+                    pickAudioLauncher.launch(arrayOf("audio/*"))
+                }
+            }
+            val testBtn = Button(this).apply {
+                text = "▶ تجربة"
+                textSize = 11f
+                setOnClickListener {
+                    when (slot) {
+                        AppConfigStore.SoundSlot.OPEN -> previewEngine.playMicOpen()
+                        AppConfigStore.SoundSlot.CLOSE -> previewEngine.playMicClose()
+                        AppConfigStore.SoundSlot.ALERT -> previewEngine.playConvoyPing("radar")
+                        AppConfigStore.SoundSlot.STATIC -> {
+                            previewEngine.setStaticActive(true)
+                            mainScroll.postDelayed({ previewEngine.setStaticActive(false) }, 1600L)
+                        }
+                    }
+                }
+            }
+            val resetBtn = Button(this).apply {
+                text = "↺ افتراضي"
+                textSize = 11f
+                setOnClickListener {
+                    AppConfigStore.clearCustomSound(this@MainActivity, slot)
+                    notifyOverlayReloadConfig()
+                    soundsDialogRef?.dismiss()
+                    showCustomSoundsDialog()
+                }
+            }
+            btns.addView(pickBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f))
+            btns.addView(testBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f))
+            btns.addView(resetBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            card.addView(titleTv)
+            card.addView(currentLabel)
+            card.addView(btns)
+            container.addView(card)
+        }
+
+        val scroll = ScrollView(this).apply { addView(container) }
+        soundsDialogRef = AlertDialog.Builder(this)
+            .setTitle("🎵 تخصيص أصوات التطبيق محلياً")
+            .setView(scroll)
+            .setPositiveButton("إغلاق") { _, _ -> previewEngine.release() }
+            .setOnDismissListener { previewEngine.release() }
+            .show()
+    }
+
+    private fun showCustomAlertsDialog() {
+        val alerts = AppConfigStore.loadAlerts(this)
+        val d = resources.displayMetrics.density
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
+        }
+
+        val countTv = TextView(this).apply {
+            text = "عدد التحذيرات الحالية: ${alerts.size} / ${AppConfigStore.MAX_ALERTS}"
+            setTextColor(currentAccentColor)
+            textSize = 13f
+            setPadding(0, 0, 0, (8 * d).toInt())
+        }
+        root.addView(countTv)
+
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            addView(listBox)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (310 * d).toInt()
+            )
+        }
+        root.addView(scroll)
+
+        lateinit var dialog: AlertDialog
+
+        fun rebuildList() {
+            listBox.removeAllViews()
+            countTv.text = "عدد التحذيرات الحالية: ${alerts.size} / ${AppConfigStore.MAX_ALERTS}"
+            for ((idx, item) in alerts.withIndex()) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = 12f * d
+                        setColor(Color.parseColor("#1E2430"))
+                        setStroke((1 * d).toInt(), Color.parseColor(item.colorHex))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (6 * d).toInt() }
+                }
+                val labelTv = TextView(this).apply {
+                    text = "${item.emoji}  ${item.label}"
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val editBtn = Button(this).apply {
+                    text = "✏"
+                    textSize = 12f
+                    setOnClickListener {
+                        showEditAlertItemDialog(item) { updated ->
+                            alerts[idx] = updated
+                            AppConfigStore.saveAlerts(this@MainActivity, alerts)
+                            notifyOverlayReloadConfig()
+                            rebuildList()
+                        }
+                    }
+                }
+                val delBtn = Button(this).apply {
+                    text = "🗑"
+                    textSize = 12f
+                    isEnabled = alerts.size > 1
+                    setOnClickListener {
+                        if (alerts.size > 1) {
+                            alerts.removeAt(idx)
+                            AppConfigStore.saveAlerts(this@MainActivity, alerts)
+                            notifyOverlayReloadConfig()
+                            rebuildList()
+                        }
+                    }
+                }
+                row.addView(labelTv)
+                row.addView(editBtn, LinearLayout.LayoutParams((44 * d).toInt(), (38 * d).toInt()))
+                row.addView(delBtn, LinearLayout.LayoutParams((44 * d).toInt(), (38 * d).toInt()))
+                listBox.addView(row)
+            }
+        }
+
+        rebuildList()
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("⚡ تخصيص التحذيرات السريعة")
+            .setView(root)
+            .setPositiveButton("➕ إضافة تحذير") { _, _ ->
+                if (alerts.size >= AppConfigStore.MAX_ALERTS) {
+                    Toast.makeText(this, "الحد الأقصى 10 تحذيرات فقط", Toast.LENGTH_SHORT).show()
+                } else {
+                    val blank = AppConfigStore.AlertItem(
+                        code = "custom_${System.currentTimeMillis() % 10000}",
+                        label = "تحذير جديد",
+                        emoji = "🔔",
+                        colorHex = AppConfigStore.ALERT_COLORS[alerts.size % AppConfigStore.ALERT_COLORS.size]
+                    )
+                    showEditAlertItemDialog(blank) { created ->
+                        alerts.add(created)
+                        AppConfigStore.saveAlerts(this, alerts)
+                        notifyOverlayReloadConfig()
+                        showCustomAlertsDialog()
+                    }
+                }
+            }
+            .setNeutralButton("↺ الافتراضي") { _, _ ->
+                AppConfigStore.resetAlerts(this)
+                notifyOverlayReloadConfig()
+                Toast.makeText(this, "تمت استعادة التحذيرات الافتراضية", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("تم", null)
+            .show()
+    }
+
+    private fun showEditAlertItemDialog(
+        initial: AppConfigStore.AlertItem,
+        onSave: (AppConfigStore.AlertItem) -> Unit
+    ) {
+        val d = resources.displayMetrics.density
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * d).toInt(), (12 * d).toInt(), (18 * d).toInt(), (8 * d).toInt())
+        }
+        val etEmoji = EditText(this).apply {
+            hint = "الإيموجي (مثال: ⚔️)"
+            setText(initial.emoji)
+            textSize = 18f
+        }
+        val etLabel = EditText(this).apply {
+            hint = "نص التحذير (مثال: عدو قريب!)"
+            setText(initial.label)
+            textSize = 14f
+        }
+        var chosenColor = initial.colorHex
+        val colorRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (10 * d).toInt(), 0, (4 * d).toInt())
+        }
+        val swatchViews = mutableListOf<View>()
+        for (hex in AppConfigStore.ALERT_COLORS) {
+            val v = View(this).apply {
+                val sz = (30 * d).toInt()
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                    marginStart = (5 * d).toInt()
+                    marginEnd = (5 * d).toInt()
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(hex))
+                    setStroke((2 * d).toInt(), if (hex == chosenColor) Color.WHITE else Color.TRANSPARENT)
+                }
+                setOnClickListener {
+                    chosenColor = hex
+                    for ((i, sv) in swatchViews.withIndex()) {
+                        val h = AppConfigStore.ALERT_COLORS[i]
+                        (sv.background as? GradientDrawable)?.setStroke(
+                            (2 * d).toInt(),
+                            if (h == chosenColor) Color.WHITE else Color.TRANSPARENT
+                        )
+                    }
+                }
+            }
+            swatchViews.add(v)
+            colorRow.addView(v)
+        }
+
+        box.addView(etEmoji)
+        box.addView(etLabel)
+        box.addView(colorRow)
+
+        AlertDialog.Builder(this)
+            .setTitle("تعديل التحذير")
+            .setView(box)
+            .setPositiveButton("حفظ") { _, _ ->
+                val em = etEmoji.text.toString().trim().ifEmpty { "⚠️" }
+                val lb = etLabel.text.toString().trim().ifEmpty { "تنبيه!" }
+                onSave(initial.copy(emoji = em, label = lb, colorHex = chosenColor))
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun notifyOverlayReloadConfig() {
+        if (!WalkieOverlayService.isRunning) return
+        startService(Intent(this, WalkieOverlayService::class.java).apply {
+            action = WalkieOverlayService.ACTION_RELOAD_CUSTOM_SOUNDS
+        })
     }
 
     @SuppressLint("RtlHardcoded")
@@ -296,7 +642,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("Mic Game • $versionName")
                 .setMessage(
-                    "تطبيق تواصل صوتي فوري فوق الألعاب والتطبيقات مع دعم تفاعلات الإيموجي وتنبيهات القوافل.\n\n" +
+                    "تطبيق تواصل صوتي فوري فوق جميع الألعاب والتطبيقات، مع دعم الإيموجي والتحذيرات الذكية وتخصيص الأصوات.\n\n" +
                         "جميع الحقوق محفوظة © عبدالوهاب محمد"
                 )
                 .setPositiveButton("حسناً", null)
@@ -342,6 +688,8 @@ class MainActivity : AppCompatActivity() {
         val tint = ColorStateList.valueOf(currentAccentColor)
         rbPtt.buttonTintList = tint
         rbToggle.buttonTintList = tint
+        rbVox.buttonTintList = tint
+        cbLowData.buttonTintList = tint
         cbRadioEffect.buttonTintList = tint
         cbDuckGame.buttonTintList = tint
         cbEffects.buttonTintList = tint
@@ -433,7 +781,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateConnectionUi(connected: Boolean, statusText: String) {
-        tvConnectionStatus.text = if (connected) "● $statusText" else "● $statusText"
+        tvConnectionStatus.text = "● $statusText"
         if (WalkieOverlayService.isRunning) {
             btnConnectToggle.text = "✖ فصل الاتصال"
             btnConnectToggle.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FF5252"))
@@ -485,7 +833,7 @@ class MainActivity : AppCompatActivity() {
             saveAllPrefs()
             pushLiveSettings()
         }
-        for (cb in listOf(cbRadioEffect, cbDuckGame, cbEffects, cbStatic, cbNoiseGate)) {
+        for (cb in listOf(cbLowData, cbRadioEffect, cbDuckGame, cbEffects, cbStatic, cbNoiseGate)) {
             cb.setOnCheckedChangeListener { _, _ ->
                 if (suppressControlCallbacks) return@setOnCheckedChangeListener
                 saveAllPrefs()
@@ -494,11 +842,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun selectedMicMode(): Int = when {
+        rbVox.isChecked -> 2
+        rbToggle.isChecked -> 1
+        else -> 0
+    }
+
     private fun saveAllPrefs() {
         prefs.edit()
             .putString("nickname", etNickname.text.toString().trim().ifEmpty { "لاعب" })
             .putString("room", etRoomCode.text.toString().trim())
+            .putInt("mic_mode", selectedMicMode())
             .putBoolean("toggle_mode", rbToggle.isChecked)
+            .putBoolean("low_data", cbLowData.isChecked)
             .putBoolean("radio_effect", cbRadioEffect.isChecked)
             .putBoolean("duck_game", cbDuckGame.isChecked)
             .putBoolean("effects", cbEffects.isChecked)
@@ -516,7 +872,8 @@ class MainActivity : AppCompatActivity() {
         val updateIntent = Intent(this, WalkieOverlayService::class.java).apply {
             action = WalkieOverlayService.ACTION_UPDATE_SETTINGS
             putExtra(WalkieOverlayService.EXTRA_NICKNAME, etNickname.text.toString().trim().ifEmpty { "لاعب" })
-            putExtra(WalkieOverlayService.EXTRA_TOGGLE_MODE, rbToggle.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_MIC_MODE, selectedMicMode())
+            putExtra(WalkieOverlayService.EXTRA_LOW_DATA, cbLowData.isChecked)
             putExtra(WalkieOverlayService.EXTRA_RADIO_EFFECT, cbRadioEffect.isChecked)
             putExtra(WalkieOverlayService.EXTRA_DUCK_GAME, cbDuckGame.isChecked)
             putExtra(WalkieOverlayService.EXTRA_NOISE_GATE, cbNoiseGate.isChecked)
@@ -563,7 +920,8 @@ class MainActivity : AppCompatActivity() {
         val serviceIntent = Intent(this, WalkieOverlayService::class.java).apply {
             putExtra(WalkieOverlayService.EXTRA_ROOM_CODE, roomCode)
             putExtra(WalkieOverlayService.EXTRA_NICKNAME, nickname)
-            putExtra(WalkieOverlayService.EXTRA_TOGGLE_MODE, rbToggle.isChecked)
+            putExtra(WalkieOverlayService.EXTRA_MIC_MODE, selectedMicMode())
+            putExtra(WalkieOverlayService.EXTRA_LOW_DATA, cbLowData.isChecked)
             putExtra(WalkieOverlayService.EXTRA_RADIO_EFFECT, cbRadioEffect.isChecked)
             putExtra(WalkieOverlayService.EXTRA_DUCK_GAME, cbDuckGame.isChecked)
             putExtra(WalkieOverlayService.EXTRA_NOISE_GATE, cbNoiseGate.isChecked)

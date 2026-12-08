@@ -51,17 +51,28 @@
             android:paddingTop="1dp"
             android:paddingEnd="6dp"
             android:paddingBottom="1dp"
-            android:text="👥1"
+            android:text="1"
             android:textColor="#00E676"
             android:textSize="9sp"
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Connected peers list button at top-start (matches alerts & close buttons) -->
+    <TextView
+        android:id="@+id/btnPeersToggle"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="top|start"
+        android:background="@drawable/bg_overlay_pill"
+        android:gravity="center"
+        android:text="👥"
+        android:textSize="11sp" />
+
     <!-- Small X close button at top-end -->
     <TextView
         android:id="@+id/btnOverlayClose"
-        android:layout_width="22dp"
-        android:layout_height="22dp"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
         android:layout_gravity="top|end"
         android:background="@drawable/bg_overlay_pill"
         android:gravity="center"
@@ -81,7 +92,7 @@
         android:text="😊"
         android:textSize="12sp" />
 
-    <!-- Small Convoy Ping radial menu trigger at bottom-start (tap or swipe) -->
+    <!-- Small Quick Tactical Alerts radial menu trigger at bottom-start (tap or swipe) -->
     <TextView
         android:id="@+id/btnPingRadial"
         android:layout_width="24dp"

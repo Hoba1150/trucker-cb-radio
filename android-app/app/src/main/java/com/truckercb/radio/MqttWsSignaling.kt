@@ -108,8 +108,8 @@ class MqttWsSignaling(
     fun publishAudio(payload: ByteArray) {
         if (audioTopic.isEmpty()) return
         val ws = webSocket ?: return
-        // Drop stale audio frames if WebSocket send queue is backed up (>24KB) to keep latency low
-        if (ws.queueSize() > 24_000L) return
+        // Drop stale audio frames if WebSocket send queue is backed up (>16KB) to keep latency low
+        if (ws.queueSize() > 16_000L) return
         ws.send(buildPublishPacket(audioTopic, payload).toByteString())
     }
 
@@ -137,7 +137,7 @@ class MqttWsSignaling(
                 webSocket?.send(byteArrayOf(0xC0.toByte(), 0x00).toByteString())
             } catch (_: Throwable) {
             }
-        }, 18, 18, TimeUnit.SECONDS)
+        }, 12, 12, TimeUnit.SECONDS)
     }
 
     private fun stopPing() {

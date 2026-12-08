@@ -1,20 +1,24 @@
 package com.truckercb.radio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import java.io.File
 import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Procedural CB Walkie-Talkie sound synthesizer.
- * Generates zero-latency PTT open chirp, Roger Beep close sound,
- * and subtle background radio static without external audio assets.
+ * Hybrid CB Sound Engine:
+ * Plays user-selected local audio files when customized, or falls back to
+ * zero-latency procedural squelch, Roger Beep, reaction pop, alert tones, and static.
  */
-class RadioSoundEngine {
+class RadioSoundEngine(context: Context) {
 
+    private val appContext = context.applicationContext
     private val sampleRate = 22050
     private val openPcm: ShortArray = buildOpenSquelchPcm()
     private val closePcm: ShortArray = buildCloseRogerBeepPcm()
@@ -32,6 +36,10 @@ class RadioSoundEngine {
 
     @Volatile
     var staticVolume: Float = 0.35f
+        set(value) {
+            field = value
+            updateCustomStaticVolume()
+        }
 
     @Volatile
     var ducked: Boolean = false
@@ -39,14 +47,19 @@ class RadioSoundEngine {
     @Volatile
     private var staticActive: Boolean = false
     private var staticThread: Thread? = null
+    private var customStaticPlayer: MediaPlayer? = null
 
     fun playMicOpen() {
         if (!effectsEnabled) return
+        val custom = AppConfigStore.getCustomSoundFile(appContext, AppConfigStore.SoundSlot.OPEN)
+        if (custom != null && playCustomFile(custom, volume = 0.70f)) return
         playOnce(openPcm, volume = 0.55f)
     }
 
     fun playMicClose() {
         if (!effectsEnabled) return
+        val custom = AppConfigStore.getCustomSoundFile(appContext, AppConfigStore.SoundSlot.CLOSE)
+        if (custom != null && playCustomFile(custom, volume = 0.70f)) return
         playOnce(closePcm, volume = 0.50f)
     }
 
@@ -57,10 +70,12 @@ class RadioSoundEngine {
 
     fun playConvoyPing(code: String) {
         if (!effectsEnabled) return
+        val custom = AppConfigStore.getCustomSoundFile(appContext, AppConfigStore.SoundSlot.ALERT)
+        if (custom != null && playCustomFile(custom, volume = 0.80f)) return
         val pcm = when (code) {
-            "radar" -> pingRadarPcm
-            "brake" -> pingBrakePcm
-            "fuel", "breakdown" -> pingFuelPcm
+            "radar", "enemy" -> pingRadarPcm
+            "brake", "help" -> pingBrakePcm
+            "fuel", "breakdown", "attack" -> pingFuelPcm
             else -> pingTurnPcm
         }
         playOnce(pcm, volume = 0.65f)
@@ -79,13 +94,92 @@ class RadioSoundEngine {
         }
     }
 
+    fun reloadCustomSounds() {
+        val wasActive = staticActive
+        stopStaticLoop()
+        if (wasActive && staticEnabled && effectsEnabled) {
+            startStaticLoop()
+        }
+    }
+
     fun release() {
         stopStaticLoop()
+    }
+
+    private fun playCustomFile(file: File, volume: Float): Boolean {
+        return try {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                setVolume(volume, volume)
+                setOnCompletionListener { player ->
+                    try {
+                        player.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+                setOnErrorListener { player, _, _ ->
+                    try {
+                        player.release()
+                    } catch (_: Throwable) {
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            mp != null
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun updateCustomStaticVolume() {
+        val df = if (ducked) 0.25f else 1.0f
+        val vol = (staticVolume * 0.45f * df).coerceIn(0f, 0.65f)
+        try {
+            customStaticPlayer?.setVolume(vol, vol)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun startStaticLoop() {
         if (staticActive) return
         staticActive = true
+
+        val customStatic = AppConfigStore.getCustomSoundFile(appContext, AppConfigStore.SoundSlot.STATIC)
+        if (customStatic != null) {
+            try {
+                val df = if (ducked) 0.25f else 1.0f
+                val vol = (staticVolume * 0.45f * df).coerceIn(0f, 0.65f)
+                customStaticPlayer = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(customStatic.absolutePath)
+                    isLooping = true
+                    setVolume(vol, vol)
+                    prepare()
+                    start()
+                }
+                return
+            } catch (_: Throwable) {
+                try {
+                    customStaticPlayer?.release()
+                } catch (_: Throwable) {
+                }
+                customStaticPlayer = null
+            }
+        }
+
         staticThread = thread(start = true, name = "CB-Static") {
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
@@ -121,7 +215,6 @@ class RadioSoundEngine {
                     val df = if (ducked) 0.25f else 1.0f
                     track.setVolume((staticVolume * 0.28f * df).coerceIn(0f, 0.35f))
                     for (i in chunk.indices) {
-                        // Soft low-pass filtered noise for warm CB radio static
                         val white = Random.nextFloat() * 2f - 1f
                         lastSample = lastSample * 0.65f + white * 0.35f
                         val crackle = if (Random.nextInt(900) == 0) 0.7f else 1.0f
@@ -144,6 +237,14 @@ class RadioSoundEngine {
 
     private fun stopStaticLoop() {
         staticActive = false
+        try {
+            customStaticPlayer?.let {
+                if (it.isPlaying) it.stop()
+                it.release()
+            }
+        } catch (_: Throwable) {
+        }
+        customStaticPlayer = null
         staticThread?.interrupt()
         staticThread = null
     }
@@ -187,7 +288,6 @@ class RadioSoundEngine {
     }
 
     private fun buildOpenSquelchPcm(): ShortArray {
-        // 30ms squelch burst + 35ms crisp 1850Hz click/chirp
         val totalSamples = (sampleRate * 0.065).toInt()
         val squelchEnd = (sampleRate * 0.030).toInt()
         val out = ShortArray(totalSamples)
@@ -213,7 +313,6 @@ class RadioSoundEngine {
     }
 
     private fun buildCloseRogerBeepPcm(): ShortArray {
-        // Classic 2-tone Roger Beep (1350Hz 45ms + 1750Hz 55ms) + 45ms squelch tail
         val t1End = (sampleRate * 0.045).toInt()
         val t2End = (sampleRate * 0.100).toInt()
         val totalSamples = (sampleRate * 0.145).toInt()
@@ -221,12 +320,8 @@ class RadioSoundEngine {
         var lp = 0f
         for (i in 0 until totalSamples) {
             val s = when {
-                i < t1End -> {
-                    sin(2.0 * PI * 1350.0 * i / sampleRate).toFloat() * 0.85f
-                }
-                i < t2End -> {
-                    sin(2.0 * PI * 1750.0 * i / sampleRate).toFloat() * 0.85f
-                }
+                i < t1End -> sin(2.0 * PI * 1350.0 * i / sampleRate).toFloat() * 0.85f
+                i < t2End -> sin(2.0 * PI * 1750.0 * i / sampleRate).toFloat() * 0.85f
                 else -> {
                     val tailProgress = (i - t2End).toFloat() / (totalSamples - t2End)
                     val n = Random.nextFloat() * 2f - 1f

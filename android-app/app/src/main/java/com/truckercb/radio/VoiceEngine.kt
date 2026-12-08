@@ -10,6 +10,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import okhttp3.OkHttpClient
@@ -32,11 +33,12 @@ import kotlin.math.tanh
 import kotlin.random.Random
 
 /**
- * Low-latency WSS-Relay Walkie-Talkie Voice Engine:
- * - Unified HiveMQ cluster so all room members hear each other reliably
- * - 16 kHz IMA-ADPCM 4-bit (40ms frames) with adaptive jitter buffer + PLC
- * - 3-layer Game Audio Rejection: Transient Game Ducking + Hardware AEC + Hangover Noise Gate
- * - Crisp Communication-Grade Walkie-Talkie DSP (380-3400Hz + presence boost + warm saturation)
+ * Low-latency, low-bandwidth WSS-Relay Voice Engine for all mobile games:
+ * - Adaptive 8kHz/60ms (Ultra Low-Data ~33kbps) & 16kHz/40ms (Balanced HD) modes
+ * - True DTX (0 bytes transmitted during silence)
+ * - Per-sender 20ms jitter buffers + multi-speaker mixing + Packet Loss Concealment (PLC)
+ * - TX Auto-Leveling AGC + RX ADPCM De-hiss post-filter for clear natural speech
+ * - Smart VOX (hands-free voice activation) + 10-second Instant Replay buffer
  */
 class VoiceEngine(
     context: Context,
@@ -55,16 +57,24 @@ class VoiceEngine(
         fun onRemoteTalking(peerName: String, talking: Boolean)
         fun onReactionReceived(peerName: String, emoji: String) {}
         fun onConvoyPingReceived(peerName: String, code: String, label: String, emoji: String) {}
-        fun onPingUpdated(pingMs: Int) {}
         fun onAudioLevel(txLevel: Float, rxLevel: Float) {}
         fun onPeersChanged() {}
+        fun onVoxStateChanged(transmitting: Boolean) {}
         fun onError(message: String)
+    }
+
+    private class SenderBuffer {
+        val queue = LinkedBlockingQueue<ShortArray>(24)
+        var preBuffering = true
+        var lastChunk: ShortArray? = null
+        var plcCount = 0
+        var waitTicks = 0
     }
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val sampleRate = 16000
-    private val frameSamples = 640 // 40ms per packet (~323 bytes ADPCM)
+    private val chunkSamples = 320 // Uniform 20ms mixing chunk at 16 kHz
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -75,7 +85,12 @@ class VoiceEngine(
     private val mutedPeers = ConcurrentHashMap<String, Boolean>()
     private val activeTalkers = ConcurrentHashMap<String, String>()
     private val lastAudioAt = ConcurrentHashMap<String, Long>()
-    private val rxQueue = LinkedBlockingQueue<ShortArray>(14)
+    private val senderBuffers = ConcurrentHashMap<String, SenderBuffer>()
+
+    // 10-second Instant Replay ring buffer (500 x 20ms chunks at 16kHz)
+    private val replayLock = Any()
+    private val replayCapacity = 500
+    private val replayBuffer = ArrayDeque<ShortArray>(replayCapacity)
 
     private val myPeerIdBytes: ByteArray = UUID.randomUUID().toString()
         .replace("-", "").take(10).toByteArray(Charsets.US_ASCII)
@@ -90,6 +105,8 @@ class VoiceEngine(
     @Volatile
     private var isTransmitting = false
     @Volatile
+    private var isVoxActive = false
+    @Volatile
     private var released = false
 
     @Volatile
@@ -101,15 +118,21 @@ class VoiceEngine(
     @Volatile
     var strongNoiseGate: Boolean = true
     @Volatile
+    var lowDataMode: Boolean = true
+    @Volatile
+    var voxEnabled: Boolean = false
+    @Volatile
     var speakerMuted: Boolean = false
 
     private var duckFocusRequest: AudioFocusRequest? = null
 
-    // TX rumble cut & adaptive noise floor with 240ms hangover
-    private val txHp = BiquadFilter.highPass(sampleRate.toDouble(), 160.0, 0.707)
+    // TX rumble cut, auto-leveling AGC, & noise gate with hangover
+    private val txHp = BiquadFilter.highPass(sampleRate.toDouble(), 120.0, 0.707)
+    private var txAgcGain = 1.4f
     private var gateEnvelope = 0f
     private var gateHangoverFrames = 0
-    private var ambientFloor = 0.014f
+    private var ambientFloor = 0.012f
+    private var dtxTrailingSilenceSent = false
 
     @Volatile
     private var currentTxLevel = 0f
@@ -118,7 +141,12 @@ class VoiceEngine(
     @Volatile
     private var lastLevelNotifyMs = 0L
 
-    // Crisp communication-grade Walkie-Talkie DSP (380Hz - 3400Hz + presence boost)
+    // Clean HD Voice Post-Filter (removes 4-bit ADPCM hiss when Radio Effect is OFF)
+    private val cleanHp = BiquadFilter.highPass(sampleRate.toDouble(), 100.0, 0.707)
+    private val cleanLp = BiquadFilter.lowPass(sampleRate.toDouble(), 5800.0, 0.75)
+    private var cleanAgcGain = 1.2f
+
+    // Crisp Communication-Grade Walkie-Talkie DSP (380Hz - 3400Hz + presence boost)
     private val rxHp1 = BiquadFilter.highPass(sampleRate.toDouble(), 380.0, 0.72)
     private val rxHp2 = BiquadFilter.highPass(sampleRate.toDouble(), 380.0, 0.72)
     private val rxLp1 = BiquadFilter.lowPass(sampleRate.toDouble(), 3400.0, 0.72)
@@ -144,6 +172,10 @@ class VoiceEngine(
                 })
                 notifyState()
 
+                if (voxEnabled) {
+                    startVoxMonitorIfNeeded()
+                }
+
                 if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
                     listener.onError("صوت الهاتف مكتوم — ارفع صوت الوسائط لسماع أصدقائك")
                 }
@@ -160,8 +192,11 @@ class VoiceEngine(
             override fun onDisconnected(reason: String) {
                 isConnected = false
                 rxGeneration.incrementAndGet()
+                txGeneration.incrementAndGet()
+                isVoxActive = false
                 activeTalkers.clear()
                 lastAudioAt.clear()
+                senderBuffers.clear()
                 listener.onRemoteTalking("", false)
                 listener.onConnectionState(false, peers.size, reason)
             }
@@ -195,6 +230,29 @@ class VoiceEngine(
         }
     }
 
+    fun updateVoxEnabled(enabled: Boolean) {
+        if (voxEnabled == enabled) return
+        voxEnabled = enabled
+        if (!isConnected) return
+        if (enabled) {
+            startVoxMonitorIfNeeded()
+        } else {
+            if (!isTransmitting) {
+                txGeneration.incrementAndGet()
+                txThread = null
+                isVoxActive = false
+                listener.onVoxStateChanged(false)
+            }
+        }
+    }
+
+    private fun startVoxMonitorIfNeeded() {
+        if (!isConnected || !voxEnabled) return
+        val gen = txGeneration.incrementAndGet()
+        isVoxActive = false
+        startTxLoop(gen, voxMonitor = true)
+    }
+
     fun sendReaction(emoji: String) {
         if (!isConnected || emoji.isBlank()) return
         sendControl(JSONObject().apply {
@@ -220,6 +278,7 @@ class VoiceEngine(
     fun setPeerMuted(peerId: String, muted: Boolean) {
         if (muted) {
             mutedPeers[peerId] = true
+            senderBuffers.remove(peerId)
         } else {
             mutedPeers.remove(peerId)
         }
@@ -239,21 +298,76 @@ class VoiceEngine(
         }.sortedBy { it.name }
     }
 
+    fun hasReplayAudio(): Boolean = synchronized(replayLock) { replayBuffer.isNotEmpty() }
+
+    /**
+     * Replays up to the last 10 seconds of received audio locally.
+     */
+    fun replayLastAudio(onDone: () -> Unit = {}) {
+        val snapshot: List<ShortArray> = synchronized(replayLock) {
+            replayBuffer.map { it.copyOf() }
+        }
+        if (snapshot.isEmpty()) {
+            onDone()
+            return
+        }
+        thread(start = true, name = "MicGame-Replay") {
+            val minOut = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(maxOf(minOut, 4096))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            try {
+                track.play()
+                for (chunk in snapshot) {
+                    if (released) break
+                    track.write(chunk, 0, chunk.size)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    track.stop()
+                    track.release()
+                } catch (_: Throwable) {
+                }
+                onDone()
+            }
+        }
+    }
+
     fun setTransmitting(talking: Boolean) {
         if (isTransmitting == talking) return
         isTransmitting = talking
         val gen = txGeneration.incrementAndGet()
         if (talking) {
             if (duckGameAudio) requestGameDuck()
-            ambientFloor = 0.014f
+            ambientFloor = 0.012f
             gateHangoverFrames = 0
+            dtxTrailingSilenceSent = false
             sendControl(JSONObject().apply {
                 put("type", "ptt")
                 put("from", myPeerId)
                 put("name", myNickname)
                 put("talking", true)
             })
-            startTxLoop(gen)
+            startTxLoop(gen, voxMonitor = false)
         } else {
             txThread = null
             currentTxLevel = 0f
@@ -265,13 +379,19 @@ class VoiceEngine(
                 put("name", myNickname)
                 put("talking", false)
             })
+            if (voxEnabled && isConnected) {
+                startVoxMonitorIfNeeded()
+            }
         }
     }
 
     fun disconnect() {
+        voxEnabled = false
         setTransmitting(false)
         stopWatchdog()
         rxGeneration.incrementAndGet()
+        txGeneration.incrementAndGet()
+        isVoxActive = false
         if (isConnected) {
             sendControl(JSONObject().apply {
                 put("type", "bye")
@@ -279,7 +399,7 @@ class VoiceEngine(
             })
         }
         signaling.disconnect()
-        rxQueue.clear()
+        senderBuffers.clear()
         peers.clear()
         mutedPeers.clear()
         activeTalkers.clear()
@@ -379,6 +499,7 @@ class VoiceEngine(
             "bye" -> {
                 peers.remove(from)
                 mutedPeers.remove(from)
+                senderBuffers.remove(from)
                 lastAudioAt.remove(from)
                 if (activeTalkers.remove(from) != null) {
                     val speaker = activeTalkers.values.firstOrNull() ?: ""
@@ -440,12 +561,47 @@ class VoiceEngine(
             listener.onPeersChanged()
         }
 
-        val pcm = ImaAdpcmCodec.decode(packet, 10, packet.size - 10)
-        if (pcm.isNotEmpty()) {
-            while (!rxQueue.offer(pcm)) {
-                rxQueue.poll()
-            }
+        val decoded = ImaAdpcmCodec.decode(packet, 10, packet.size - 10)
+        if (decoded.isEmpty()) return
+
+        // If 8 kHz low-data frame (480 samples = 60ms), upsample cleanly 2x to 16 kHz (960 samples)
+        val pcm16k = if (decoded.size in 400..520) {
+            upsample2x(decoded)
+        } else {
+            decoded
         }
+
+        val buf = senderBuffers.getOrPut(senderId) { SenderBuffer() }
+        var offset = 0
+        while (offset + chunkSamples <= pcm16k.size) {
+            val chunk = pcm16k.copyOfRange(offset, offset + chunkSamples)
+            while (!buf.queue.offer(chunk)) {
+                buf.queue.poll()
+            }
+            offset += chunkSamples
+        }
+    }
+
+    private fun upsample2x(in8k: ShortArray): ShortArray {
+        val out = ShortArray(in8k.size * 2)
+        for (i in in8k.indices) {
+            val s0 = in8k[i].toInt()
+            val s1 = if (i + 1 < in8k.size) in8k[i + 1].toInt() else s0
+            out[i * 2] = s0.toShort()
+            out[i * 2 + 1] = ((s0 + s1) / 2).toShort()
+        }
+        return out
+    }
+
+    private fun downsample2x(in16k: ShortArray, count: Int): ShortArray {
+        val outLen = count / 2
+        val out = ShortArray(outLen)
+        for (i in 0 until outLen) {
+            val a = in16k[i * 2].toInt()
+            val b = in16k[i * 2 + 1].toInt()
+            out[i] = ((a + b) / 2).toShort()
+        }
+        return out
     }
 
     private fun startWatchdog() {
@@ -455,7 +611,7 @@ class VoiceEngine(
             var changed = false
             for (id in activeTalkers.keys.toList()) {
                 val last = lastAudioAt[id] ?: 0L
-                if (now - last > 550L) {
+                if (now - last > 650L) {
                     activeTalkers.remove(id)
                     lastAudioAt.remove(id)
                     changed = true
@@ -499,63 +655,104 @@ class VoiceEngine(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(maxOf(minBuf, frameSamples * 8))
+                .setBufferSizeInBytes(maxOf(minBuf, chunkSamples * 12)) // 120ms smooth buffer
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
-            var preBuffering = true
-            var lastGoodFrame: ShortArray? = null
-            var plcCount = 0
+            val mixed = ShortArray(chunkSamples)
+            val mixAccum = IntArray(chunkSamples)
 
             try {
                 track.play()
                 while (isConnected && rxGeneration.get() == myRxGen && !released) {
-                    if (preBuffering) {
-                        // Wait for 2 frames (80ms) before starting a talk burst to absorb network jitter
-                        if (rxQueue.size >= 2) {
-                            preBuffering = false
-                            plcCount = 0
-                        } else {
-                            val peek = rxQueue.peek()
-                            if (peek == null) {
-                                Thread.sleep(15)
+                    val tickStart = System.nanoTime()
+                    val preBufTarget = if (lowDataMode) 5 else 4 // 100ms or 80ms jitter pre-buffer
+
+                    mixAccum.fill(0)
+                    var activeSources = 0
+
+                    for ((senderId, buf) in senderBuffers.entries) {
+                        if (mutedPeers[senderId] == true) {
+                            buf.queue.clear()
+                            continue
+                        }
+                        if (buf.preBuffering) {
+                            if (buf.queue.size >= preBufTarget) {
+                                buf.preBuffering = false
+                                buf.plcCount = 0
+                                buf.waitTicks = 0
+                            } else if (buf.queue.isNotEmpty()) {
+                                buf.waitTicks++
+                                if (buf.waitTicks >= 3) {
+                                    buf.preBuffering = false
+                                    buf.plcCount = 0
+                                    buf.waitTicks = 0
+                                }
                                 continue
                             } else {
-                                // If only 1 packet arrived and no more came in 45ms, play it anyway
-                                Thread.sleep(45)
-                                preBuffering = false
-                                plcCount = 0
+                                continue
                             }
+                        }
+
+                        val chunk = buf.queue.poll()
+                        if (chunk != null) {
+                            buf.plcCount = 0
+                            buf.lastChunk = chunk
+                            for (i in 0 until chunkSamples) {
+                                mixAccum[i] += chunk[i].toInt()
+                            }
+                            activeSources++
+                        } else if (activeTalkers.containsKey(senderId) && buf.lastChunk != null && buf.plcCount < 3) {
+                            buf.plcCount++
+                            val fade = when (buf.plcCount) {
+                                1 -> 0.65f
+                                2 -> 0.35f
+                                else -> 0.12f
+                            }
+                            val prev = buf.lastChunk!!
+                            for (i in 0 until chunkSamples) {
+                                mixAccum[i] += (prev[i] * fade).toInt()
+                            }
+                            activeSources++
+                        } else {
+                            buf.preBuffering = true
+                            buf.lastChunk = null
+                            buf.plcCount = 0
+                            buf.waitTicks = 0
                         }
                     }
 
-                    val frame = rxQueue.poll(22, TimeUnit.MILLISECONDS)
-                    if (frame != null) {
-                        plcCount = 0
-                        lastGoodFrame = frame
-                        if (!speakerMuted) {
-                            val rxRms = computeRms(frame, frame.size)
-                            notifyLevels(currentTxLevel, (rxRms * 3.5f).coerceIn(0f, 1f))
-                            if (radioEffectEnabled) {
-                                applyWalkieRadioEffect(frame)
+                    if (activeSources > 0 && !speakerMuted) {
+                        val norm = if (activeSources > 1) 1f / sqrt(activeSources.toFloat()) else 1f
+                        for (i in 0 until chunkSamples) {
+                            val s = (mixAccum[i] * norm).toInt().coerceIn(-32768, 32767).toShort()
+                            mixed[i] = s
+                        }
+                        val rxRms = computeRms(mixed, chunkSamples)
+                        notifyLevels(currentTxLevel, (rxRms * 3.5f).coerceIn(0f, 1f))
+
+                        if (radioEffectEnabled) {
+                            applyWalkieRadioEffect(mixed)
+                        } else {
+                            applyCleanVoicePostFilter(mixed)
+                        }
+
+                        // Save to 10s Replay ring buffer
+                        synchronized(replayLock) {
+                            if (replayBuffer.size >= replayCapacity) {
+                                replayBuffer.removeFirst()
                             }
-                            track.write(frame, 0, frame.size)
+                            replayBuffer.addLast(mixed.copyOf())
                         }
-                    } else if (activeTalkers.isNotEmpty() && lastGoodFrame != null && plcCount < 2 && !speakerMuted) {
-                        // Packet Loss Concealment: gently fade previous frame on brief jitter instead of hard gap
-                        plcCount++
-                        val fade = if (plcCount == 1) 0.55f else 0.25f
-                        val prev = lastGoodFrame ?: continue
-                        val plc = ShortArray(prev.size) { i ->
-                            (prev[i] * fade).toInt().toShort()
-                        }
-                        track.write(plc, 0, plc.size)
+
+                        track.write(mixed, 0, chunkSamples)
                     } else {
-                        preBuffering = true
-                        lastGoodFrame = null
                         if (currentRxLevel > 0f) {
                             notifyLevels(currentTxLevel, 0f)
                         }
+                        val elapsedMs = (System.nanoTime() - tickStart) / 1_000_000L
+                        val sleepMs = (18L - elapsedMs).coerceIn(4L, 18L)
+                        Thread.sleep(sleepMs)
                     }
                 }
             } catch (_: Throwable) {
@@ -570,8 +767,10 @@ class VoiceEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun startTxLoop(myGen: Int) {
+    private fun startTxLoop(myGen: Int, voxMonitor: Boolean) {
         txThread = thread(start = true, name = "MicGame-TX-$myGen") {
+            val useLowData = lowDataMode
+            val frameSamples = if (useLowData) 960 else 640 // 60ms in Low-Data (16 pkt/s) vs 40ms (25 pkt/s)
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -590,21 +789,69 @@ class VoiceEngine(
             val ns = if (NoiseSuppressor.isAvailable()) {
                 NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
             } else null
+            val hwAgc = if (AutomaticGainControl.isAvailable()) {
+                AutomaticGainControl.create(recorder.audioSessionId)?.apply { enabled = true }
+            } else null
 
             val pcm = ShortArray(frameSamples)
             val adpcmState = intArrayOf(0, 0)
 
             try {
                 recorder.startRecording()
-                while (isTransmitting && txGeneration.get() == myGen && !released) {
+                while (
+                    txGeneration.get() == myGen &&
+                    !released &&
+                    (if (voxMonitor) (voxEnabled && isConnected && !isTransmitting) else isTransmitting)
+                ) {
                     var readTotal = 0
-                    while (readTotal < frameSamples && isTransmitting && txGeneration.get() == myGen && !released) {
+                    while (readTotal < frameSamples && txGeneration.get() == myGen && !released) {
                         val r = recorder.read(pcm, readTotal, frameSamples - readTotal)
                         if (r > 0) readTotal += r else break
                     }
-                    if (readTotal > 0 && isTransmitting && txGeneration.get() == myGen) {
-                        processMicPcm(pcm, readTotal)
-                        val encoded = ImaAdpcmCodec.encode(pcm, readTotal, adpcmState)
+                    if (readTotal <= 0 || txGeneration.get() != myGen) continue
+
+                    val speechActive = processMicPcm(pcm, readTotal, voxMode = voxMonitor)
+
+                    if (voxMonitor) {
+                        if (speechActive && !isVoxActive) {
+                            isVoxActive = true
+                            if (duckGameAudio) requestGameDuck()
+                            sendControl(JSONObject().apply {
+                                put("type", "ptt")
+                                put("from", myPeerId)
+                                put("name", myNickname)
+                                put("talking", true)
+                            })
+                            listener.onVoxStateChanged(true)
+                        } else if (!speechActive && isVoxActive) {
+                            isVoxActive = false
+                            abandonGameDuck()
+                            sendControl(JSONObject().apply {
+                                put("type", "ptt")
+                                put("from", myPeerId)
+                                put("name", myNickname)
+                                put("talking", false)
+                            })
+                            listener.onVoxStateChanged(false)
+                        }
+                    }
+
+                    val shouldTransmit = if (voxMonitor) isVoxActive else (speechActive || !strongNoiseGate)
+
+                    if (shouldTransmit) {
+                        dtxTrailingSilenceSent = false
+                        val payloadPcm = if (useLowData) downsample2x(pcm, readTotal) else pcm
+                        val payloadCount = if (useLowData) payloadPcm.size else readTotal
+                        val encoded = ImaAdpcmCodec.encode(payloadPcm, payloadCount, adpcmState)
+                        val packet = ByteArray(10 + encoded.size)
+                        System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
+                        System.arraycopy(encoded, 0, packet, 10, encoded.size)
+                        signaling.publishAudio(packet)
+                    } else if (!dtxTrailingSilenceSent) {
+                        // True DTX: send 1 quiet fade-out packet, then 0 bytes/sec until speech resumes
+                        dtxTrailingSilenceSent = true
+                        val silence = ShortArray(if (useLowData) readTotal / 2 else readTotal)
+                        val encoded = ImaAdpcmCodec.encode(silence, silence.size, adpcmState)
                         val packet = ByteArray(10 + encoded.size)
                         System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
                         System.arraycopy(encoded, 0, packet, 10, encoded.size)
@@ -613,9 +860,15 @@ class VoiceEngine(
                 }
             } catch (_: Throwable) {
             } finally {
+                if (isVoxActive) {
+                    isVoxActive = false
+                    abandonGameDuck()
+                    listener.onVoxStateChanged(false)
+                }
                 try {
                     aec?.release()
                     ns?.release()
+                    hwAgc?.release()
                     recorder.stop()
                     recorder.release()
                 } catch (_: Throwable) {
@@ -625,47 +878,87 @@ class VoiceEngine(
     }
 
     /**
-     * TX processing: 160 Hz rumble cut + adaptive noise gate with 240ms hangover + soft limiter.
+     * TX processing: 120 Hz rumble cut + adaptive noise gate (with hangover) + Smart TX AGC.
+     * Returns true when speech gate is open (for True DTX & VOX).
      */
-    private fun processMicPcm(pcm: ShortArray, count: Int) {
+    private fun processMicPcm(pcm: ShortArray, count: Int, voxMode: Boolean): Boolean {
         val gain = micGain
         var sumSq = 0.0
+        var peak = 0.02f
         for (i in 0 until count) {
             val hp = txHp.process(pcm[i].toFloat() / 32768f)
+            val a = abs(hp)
+            if (a > peak) peak = a
             pcm[i] = (hp * 32767f).toInt().coerceIn(-32768, 32767).toShort()
             sumSq += hp * hp
         }
 
         val rms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
-        if (strongNoiseGate) {
+        val gateOn = if (strongNoiseGate || voxMode) {
             if (rms < ambientFloor) {
                 ambientFloor = ambientFloor * 0.85f + rms * 0.15f
             } else {
-                ambientFloor = (ambientFloor * 0.993f + rms * 0.007f).coerceAtMost(0.038f)
+                ambientFloor = (ambientFloor * 0.993f + rms * 0.007f).coerceAtMost(0.036f)
             }
-            val threshold = maxOf(0.018f, ambientFloor * 1.9f)
+            val multiplier = if (voxMode) 2.4f else 1.85f
+            val minThresh = if (voxMode) 0.024f else 0.016f
+            val threshold = maxOf(minThresh, ambientFloor * multiplier)
+            val maxHangover = if (voxMode) 12 else 7
             if (rms > threshold) {
-                gateHangoverFrames = 6 // 240ms holdover so word endings never clip
+                gateHangoverFrames = maxHangover
             } else if (gateHangoverFrames > 0) {
                 gateHangoverFrames--
             }
-            val targetGate = if (gateHangoverFrames > 0) 1.0f else 0.06f
-            val step = if (targetGate > gateEnvelope) 0.55f else 0.18f
+            val active = gateHangoverFrames > 0
+            val targetGate = if (active) 1.0f else 0.0f
+            val step = if (targetGate > gateEnvelope) 0.60f else 0.22f
             gateEnvelope += (targetGate - gateEnvelope) * step
+            active || gateEnvelope > 0.12f
         } else {
             gateEnvelope = 1.0f
+            true
         }
 
-        val totalGain = gain * gateEnvelope
+        // Smart TX Auto-Leveling AGC so ADPCM uses full bit depth without hiss on quiet mics
+        if (gateOn && peak > 0.025f) {
+            val desired = (0.55f / peak).coerceIn(0.8f, 3.2f)
+            txAgcGain += (desired - txAgcGain) * 0.12f
+        }
+
+        val totalGain = gain * gateEnvelope * txAgcGain
         for (i in 0 until count) {
-            // Soft saturation prevents harsh ADPCM clipping when speaking loudly
             val scaled = (pcm[i].toFloat() / 32768f) * totalGain
-            val limited = if (abs(scaled) > 0.85f) tanh(scaled.toDouble()).toFloat() else scaled
+            val limited = if (abs(scaled) > 0.82f) tanh(scaled.toDouble()).toFloat() else scaled
             pcm[i] = (limited * 32767f).toInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }
-        notifyLevels((rms * gateEnvelope * 4.0f).coerceIn(0f, 1f), currentRxLevel)
+        notifyLevels(if (gateOn) (rms * gateEnvelope * 4.0f).coerceIn(0f, 1f) else 0f, currentRxLevel)
+        return gateOn
+    }
+
+    /**
+     * Clean Voice Post-Filter when Radio Filter is OFF:
+     * Removes 4-bit ADPCM stair-step hiss + applies gentle voice AGC for clear gaming comms.
+     */
+    private fun applyCleanVoicePostFilter(pcm: ShortArray) {
+        var peak = 0.04f
+        for (i in pcm.indices) {
+            val a = abs(pcm[i].toFloat() / 32768f)
+            if (a > peak) peak = a
+        }
+        val desiredAgc = (0.60f / peak).coerceIn(0.9f, 2.6f)
+        cleanAgcGain += (desiredAgc - cleanAgcGain) * 0.18f
+
+        for (i in pcm.indices) {
+            var x = (pcm[i].toFloat() / 32768f) * cleanAgcGain
+            x = cleanHp.process(x)
+            x = cleanLp.process(x)
+            val out = if (abs(x) > 0.85f) tanh(x.toDouble()).toFloat() else x
+            pcm[i] = (out * 31000f).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
     }
 
     private fun computeRms(pcm: ShortArray, count: Int): Float {
@@ -687,10 +980,6 @@ class VoiceEngine(
         }
     }
 
-    /**
-     * Crisp Communication-Grade Walkie-Talkie DSP:
-     * 380Hz - 3400Hz bandpass + +4.5dB clarity presence + warm analog saturation.
-     */
     private fun applyWalkieRadioEffect(pcm: ShortArray) {
         applyRadioDsp(pcm, rxHp1, rxHp2, rxLp1, rxLp2, rxPeak)
     }
@@ -702,10 +991,6 @@ class VoiceEngine(
     }
 
     companion object {
-        /**
-         * Records ~2.2 seconds of mic audio and plays it straight back through the
-         * current radio DSP so a user can test their mic, speaker, and radio voice effect locally.
-         */
         @SuppressLint("MissingPermission")
         fun runSelfTest(
             micGain: Float,
@@ -714,7 +999,7 @@ class VoiceEngine(
         ) {
             thread(start = true, name = "MicGame-SelfTest") {
                 val sr = 16000
-                val totalSamples = sr * 2 // 2 seconds
+                val totalSamples = sr * 2
                 val minIn = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 val recorder = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -740,7 +1025,6 @@ class VoiceEngine(
                     }
                 }
 
-                // Apply gain + radio effect if enabled
                 for (i in buf.indices) {
                     buf[i] = (buf[i].toFloat() * micGain).toInt().coerceIn(-32768, 32767).toShort()
                 }
@@ -810,7 +1094,6 @@ class VoiceEngine(
                 x = lp2.process(x)
                 x = peakF.process(x)
 
-                // Warm analog radio saturation + subtle RF texture (preserves speech clarity)
                 val driven = tanh((x * 1.85f).toDouble()).toFloat()
                 val grit = driven + (Random.nextFloat() * 2f - 1f) * abs(driven) * 0.025f
 
