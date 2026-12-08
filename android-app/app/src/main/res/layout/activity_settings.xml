@@ -10,7 +10,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="20dp">
+        android:padding="18dp">
 
         <!-- Header -->
         <LinearLayout
@@ -35,26 +35,134 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
-                android:text="🎨 المظهر والألوان"
+                android:text="⚙ الإعدادات والتخصيص"
                 android:textColor="#FF9800"
-                android:textSize="21sp"
+                android:textSize="20sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Theme & Colors Card (Strictly Appearance Only) -->
+        <!-- Card 1: Theme & Colors -->
         <LinearLayout
             android:id="@+id/cardTheme"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="16dp"
             android:background="@drawable/bg_card_modern"
             android:orientation="vertical"
-            android:padding="18dp">
+            android:padding="16dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="✨ اللون الرئيسي للتطبيق والزر العائم"
+                android:text="🎨 المظهر والألوان"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/sColorAmber"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_margin="5dp" />
+
+                <View
+                    android:id="@+id/sColorGreen"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_margin="5dp" />
+
+                <View
+                    android:id="@+id/sColorCyan"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_margin="5dp" />
+
+                <View
+                    android:id="@+id/sColorRed"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_margin="5dp" />
+
+                <View
+                    android:id="@+id/sColorPurple"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_margin="5dp" />
+
+                <View
+                    android:id="@+id/sColorGold"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_margin="5dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/sBgCarbon"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_chip"
+                    android:backgroundTint="#0E1117"
+                    android:text="كربون"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/sBgMidnight"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_chip"
+                    android:backgroundTint="#0B1020"
+                    android:text="ليلي"
+                    android:textColor="#82B1FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/sBgAmoled"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_chip"
+                    android:backgroundTint="#000000"
+                    android:text="AMOLED"
+                    android:textColor="#E0E0E0"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Card 2: Custom Sounds Studio -->
+        <LinearLayout
+            android:id="@+id/cardCustomSounds"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card_modern"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🎵 تخصيص أصوات التطبيق"
                 android:textColor="#FFFFFF"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -63,123 +171,61 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="ينعكس فوراً على الواجهة وإطار الزر العائم فوق الألعاب"
+                android:text="اختر من الأصوات المدمجة المتنوعة أو حمّل ملفاً من هاتفك (MP3 / WAV / OGG / M4A / AAC • حد أقصى 2MB • حتى 5ث للنغمات أو 15ث للتشويش)"
                 android:textColor="#90A4AE"
-                android:textSize="12sp" />
+                android:textSize="11.5sp" />
 
-            <LinearLayout
+            <Button
+                android:id="@+id/btnOpenCustomSounds"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:gravity="center"
-                android:orientation="horizontal">
+                android:layout_height="46dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_pill_chip"
+                android:backgroundTint="#252C38"
+                android:text="🎵 فتح مكتبة وتخصيص الأصوات"
+                android:textColor="#FFCC80"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
-                <View
-                    android:id="@+id/sColorAmber"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_margin="5dp" />
-
-                <View
-                    android:id="@+id/sColorGreen"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_margin="5dp" />
-
-                <View
-                    android:id="@+id/sColorCyan"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_margin="5dp" />
-
-                <View
-                    android:id="@+id/sColorRed"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_margin="5dp" />
-
-                <View
-                    android:id="@+id/sColorPurple"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_margin="5dp" />
-
-                <View
-                    android:id="@+id/sColorGold"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_margin="5dp" />
-            </LinearLayout>
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="18dp"
-                android:layout_marginBottom="14dp"
-                android:background="#262E3B" />
+        <!-- Card 3: Custom Quick Alerts (up to 10) -->
+        <LinearLayout
+            android:id="@+id/cardCustomAlerts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card_modern"
+            android:orientation="vertical"
+            android:padding="16dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="🌙 نمط الخلفية"
+                android:text="⚡ تخصيص التحذيرات السريعة"
                 android:textColor="#FFFFFF"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="4dp"
+                android:text="أضف وعدّل حتى 10 تحذيرات (تغيير الإيموجي والنص واللون) لتناسب أي لعبة"
+                android:textColor="#90A4AE"
+                android:textSize="12sp" />
 
-                <Button
-                    android:id="@+id/sBgCarbon"
-                    android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_pill_chip"
-                    android:backgroundTint="#0E1117"
-                    android:text="كربون"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/sBgMidnight"
-                    android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_pill_chip"
-                    android:backgroundTint="#0B1020"
-                    android:text="ليلي"
-                    android:textColor="#82B1FF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/sBgAmoled"
-                    android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_pill_chip"
-                    android:backgroundTint="#000000"
-                    android:text="AMOLED"
-                    android:textColor="#E0E0E0"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+            <Button
+                android:id="@+id/btnOpenCustomAlerts"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_pill_chip"
+                android:backgroundTint="#252C38"
+                android:text="⚡ تعديل قائمة التحذيرات (حتى 10)"
+                android:textColor="#FFD600"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:gravity="center"
-            android:text="إعدادات الصوت والزر العائم متوفرة مباشرة في الشاشة الرئيسية"
-            android:textColor="#78909C"
-            android:textSize="12sp" />
 
         <TextView
             android:layout_width="match_parent"

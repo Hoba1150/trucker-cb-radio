@@ -33,12 +33,12 @@ import kotlin.math.tanh
 import kotlin.random.Random
 
 /**
- * Low-latency, low-bandwidth WSS-Relay Voice Engine for all mobile games:
- * - Adaptive 8kHz/60ms (Ultra Low-Data ~33kbps) & 16kHz/40ms (Balanced HD) modes
- * - True DTX (0 bytes transmitted during silence)
- * - Per-sender 20ms jitter buffers + multi-speaker mixing + Packet Loss Concealment (PLC)
- * - TX Auto-Leveling AGC + RX ADPCM De-hiss post-filter for clear natural speech
- * - Smart VOX (hands-free voice activation) + 10-second Instant Replay buffer
+ * Unified High-Clarity, Anti-Stutter WSS-Relay Voice Engine for all games:
+ * - 16 kHz IMA-ADPCM (60ms frames = 16.6 pkt/s) + True DTX (0 bytes on silence)
+ * - Self-adapting per-sender 20ms jitter buffers + multi-speaker mixing + PLC
+ * - Human-Speech VAD (300-2600Hz band ratio + ZCR + 2-frame onset) for accurate VOX & Noise Gate
+ * - Active Game Audio Ducking (AudioFocus + temporary STREAM_MUSIC reduction during TX)
+ * - TX Auto-Leveling AGC + RX ADPCM De-hiss post-filter + 10-second Instant Replay buffer
  */
 class VoiceEngine(
     context: Context,
@@ -64,8 +64,10 @@ class VoiceEngine(
     }
 
     private class SenderBuffer {
-        val queue = LinkedBlockingQueue<ShortArray>(24)
+        val queue = LinkedBlockingQueue<ShortArray>(26)
         var preBuffering = true
+        var targetPreBuffer = 3 // Adapts between 3 (60ms) and 5 (100ms) based on network jitter
+        var cleanRunCount = 0
         var lastChunk: ShortArray? = null
         var plcCount = 0
         var waitTicks = 0
@@ -74,6 +76,7 @@ class VoiceEngine(
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val sampleRate = 16000
+    private val frameSamples = 960 // 60ms = 16.6 pkt/s for minimal overhead + full 16kHz clarity
     private val chunkSamples = 320 // Uniform 20ms mixing chunk at 16 kHz
 
     private val httpClient = OkHttpClient.Builder()
@@ -112,26 +115,29 @@ class VoiceEngine(
     @Volatile
     var micGain: Float = 1.0f
     @Volatile
-    var radioEffectEnabled: Boolean = true
+    var radioEffectEnabled: Boolean = false
     @Volatile
     var duckGameAudio: Boolean = true
     @Volatile
     var strongNoiseGate: Boolean = true
-    @Volatile
-    var lowDataMode: Boolean = true
     @Volatile
     var voxEnabled: Boolean = false
     @Volatile
     var speakerMuted: Boolean = false
 
     private var duckFocusRequest: AudioFocusRequest? = null
+    private val duckLock = Any()
+    private var savedMusicVolume: Int = -1
 
-    // TX rumble cut, auto-leveling AGC, & noise gate with hangover
-    private val txHp = BiquadFilter.highPass(sampleRate.toDouble(), 120.0, 0.707)
+    // TX rumble cut, speech-band VAD (300-2600Hz), AGC, & noise gate with hangover
+    private val txHp = BiquadFilter.highPass(sampleRate.toDouble(), 140.0, 0.707)
+    private val vadHp = BiquadFilter.highPass(sampleRate.toDouble(), 300.0, 0.707)
+    private val vadLp = BiquadFilter.lowPass(sampleRate.toDouble(), 2600.0, 0.707)
     private var txAgcGain = 1.4f
     private var gateEnvelope = 0f
     private var gateHangoverFrames = 0
-    private var ambientFloor = 0.012f
+    private var vadConfirmCount = 0
+    private var ambientFloor = 0.014f
     private var dtxTrailingSilenceSent = false
 
     @Volatile
@@ -141,8 +147,8 @@ class VoiceEngine(
     @Volatile
     private var lastLevelNotifyMs = 0L
 
-    // Clean HD Voice Post-Filter (removes 4-bit ADPCM hiss when Radio Effect is OFF)
-    private val cleanHp = BiquadFilter.highPass(sampleRate.toDouble(), 100.0, 0.707)
+    // Clean HD Voice Post-Filter (removes 4-bit ADPCM stair-step hiss)
+    private val cleanHp = BiquadFilter.highPass(sampleRate.toDouble(), 110.0, 0.707)
     private val cleanLp = BiquadFilter.lowPass(sampleRate.toDouble(), 5800.0, 0.75)
     private var cleanAgcGain = 1.2f
 
@@ -194,6 +200,7 @@ class VoiceEngine(
                 rxGeneration.incrementAndGet()
                 txGeneration.incrementAndGet()
                 isVoxActive = false
+                abandonGameDuck()
                 activeTalkers.clear()
                 lastAudioAt.clear()
                 senderBuffers.clear()
@@ -241,6 +248,7 @@ class VoiceEngine(
                 txGeneration.incrementAndGet()
                 txThread = null
                 isVoxActive = false
+                abandonGameDuck()
                 listener.onVoxStateChanged(false)
             }
         }
@@ -250,6 +258,7 @@ class VoiceEngine(
         if (!isConnected || !voxEnabled) return
         val gen = txGeneration.incrementAndGet()
         isVoxActive = false
+        vadConfirmCount = 0
         startTxLoop(gen, voxMonitor = true)
     }
 
@@ -300,9 +309,6 @@ class VoiceEngine(
 
     fun hasReplayAudio(): Boolean = synchronized(replayLock) { replayBuffer.isNotEmpty() }
 
-    /**
-     * Replays up to the last 10 seconds of received audio locally.
-     */
     fun replayLastAudio(onDone: () -> Unit = {}) {
         val snapshot: List<ShortArray> = synchronized(replayLock) {
             replayBuffer.map { it.copyOf() }
@@ -358,8 +364,9 @@ class VoiceEngine(
         val gen = txGeneration.incrementAndGet()
         if (talking) {
             if (duckGameAudio) requestGameDuck()
-            ambientFloor = 0.012f
+            ambientFloor = 0.014f
             gateHangoverFrames = 0
+            vadConfirmCount = 0
             dtxTrailingSilenceSent = false
             sendControl(JSONObject().apply {
                 put("type", "ptt")
@@ -392,6 +399,7 @@ class VoiceEngine(
         rxGeneration.incrementAndGet()
         txGeneration.incrementAndGet()
         isVoxActive = false
+        abandonGameDuck()
         if (isConnected) {
             sendControl(JSONObject().apply {
                 put("type", "bye")
@@ -421,41 +429,62 @@ class VoiceEngine(
         httpClient.dispatcher.executorService.shutdown()
     }
 
+    /**
+     * Actively lowers game volume via both AudioFocus MAY_DUCK AND temporary STREAM_MUSIC reduction
+     * because many Android mobile games ignore AudioFocus duck requests.
+     */
     @Suppress("DEPRECATION")
     private fun requestGameDuck() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
+        synchronized(duckLock) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .build()
+                    duckFocusRequest = req
+                    audioManager.requestAudioFocus(req)
+                } else {
+                    audioManager.requestAudioFocus(
+                        null,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                     )
-                    .build()
-                duckFocusRequest = req
-                audioManager.requestAudioFocus(req)
-            } else {
-                audioManager.requestAudioFocus(
-                    null,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-                )
+                }
+
+                if (savedMusicVolume == -1) {
+                    val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (current > 1) {
+                        savedMusicVolume = current
+                        val target = (current * 0.35f).toInt().coerceAtLeast(1)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    }
+                }
+            } catch (_: Throwable) {
             }
-        } catch (_: Throwable) {
         }
     }
 
     @Suppress("DEPRECATION")
     private fun abandonGameDuck() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                duckFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-                duckFocusRequest = null
-            } else {
-                audioManager.abandonAudioFocus(null)
+        synchronized(duckLock) {
+            try {
+                if (savedMusicVolume != -1) {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, savedMusicVolume, 0)
+                    savedMusicVolume = -1
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    duckFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                    duckFocusRequest = null
+                } else {
+                    audioManager.abandonAudioFocus(null)
+                }
+            } catch (_: Throwable) {
             }
-        } catch (_: Throwable) {
         }
     }
 
@@ -564,12 +593,8 @@ class VoiceEngine(
         val decoded = ImaAdpcmCodec.decode(packet, 10, packet.size - 10)
         if (decoded.isEmpty()) return
 
-        // If 8 kHz low-data frame (480 samples = 60ms), upsample cleanly 2x to 16 kHz (960 samples)
-        val pcm16k = if (decoded.size in 400..520) {
-            upsample2x(decoded)
-        } else {
-            decoded
-        }
+        // Support legacy 8 kHz packets cleanly if any peer sends 480 samples
+        val pcm16k = if (decoded.size in 400..520) upsample2x(decoded) else decoded
 
         val buf = senderBuffers.getOrPut(senderId) { SenderBuffer() }
         var offset = 0
@@ -593,17 +618,6 @@ class VoiceEngine(
         return out
     }
 
-    private fun downsample2x(in16k: ShortArray, count: Int): ShortArray {
-        val outLen = count / 2
-        val out = ShortArray(outLen)
-        for (i in 0 until outLen) {
-            val a = in16k[i * 2].toInt()
-            val b = in16k[i * 2 + 1].toInt()
-            out[i] = ((a + b) / 2).toShort()
-        }
-        return out
-    }
-
     private fun startWatchdog() {
         stopWatchdog()
         watchdogTask = watchdogExecutor.scheduleAtFixedRate({
@@ -611,7 +625,7 @@ class VoiceEngine(
             var changed = false
             for (id in activeTalkers.keys.toList()) {
                 val last = lastAudioAt[id] ?: 0L
-                if (now - last > 650L) {
+                if (now - last > 700L) {
                     activeTalkers.remove(id)
                     lastAudioAt.remove(id)
                     changed = true
@@ -655,7 +669,7 @@ class VoiceEngine(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(maxOf(minBuf, chunkSamples * 12)) // 120ms smooth buffer
+                .setBufferSizeInBytes(maxOf(minBuf, chunkSamples * 14))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
@@ -666,8 +680,6 @@ class VoiceEngine(
                 track.play()
                 while (isConnected && rxGeneration.get() == myRxGen && !released) {
                     val tickStart = System.nanoTime()
-                    val preBufTarget = if (lowDataMode) 5 else 4 // 100ms or 80ms jitter pre-buffer
-
                     mixAccum.fill(0)
                     var activeSources = 0
 
@@ -677,13 +689,13 @@ class VoiceEngine(
                             continue
                         }
                         if (buf.preBuffering) {
-                            if (buf.queue.size >= preBufTarget) {
+                            if (buf.queue.size >= buf.targetPreBuffer) {
                                 buf.preBuffering = false
                                 buf.plcCount = 0
                                 buf.waitTicks = 0
                             } else if (buf.queue.isNotEmpty()) {
                                 buf.waitTicks++
-                                if (buf.waitTicks >= 3) {
+                                if (buf.waitTicks >= 4) {
                                     buf.preBuffering = false
                                     buf.plcCount = 0
                                     buf.waitTicks = 0
@@ -698,11 +710,21 @@ class VoiceEngine(
                         if (chunk != null) {
                             buf.plcCount = 0
                             buf.lastChunk = chunk
+                            buf.cleanRunCount++
+                            if (buf.cleanRunCount > 60 && buf.targetPreBuffer > 3) {
+                                buf.targetPreBuffer--
+                                buf.cleanRunCount = 0
+                            }
                             for (i in 0 until chunkSamples) {
                                 mixAccum[i] += chunk[i].toInt()
                             }
                             activeSources++
                         } else if (activeTalkers.containsKey(senderId) && buf.lastChunk != null && buf.plcCount < 3) {
+                            // Self-adapting jitter buffer: widen pre-buffer on underrun to prevent repeat stutter
+                            buf.cleanRunCount = 0
+                            if (buf.plcCount == 0 && buf.targetPreBuffer < 5) {
+                                buf.targetPreBuffer++
+                            }
                             buf.plcCount++
                             val fade = when (buf.plcCount) {
                                 1 -> 0.65f
@@ -737,7 +759,6 @@ class VoiceEngine(
                             applyCleanVoicePostFilter(mixed)
                         }
 
-                        // Save to 10s Replay ring buffer
                         synchronized(replayLock) {
                             if (replayBuffer.size >= replayCapacity) {
                                 replayBuffer.removeFirst()
@@ -769,8 +790,6 @@ class VoiceEngine(
     @SuppressLint("MissingPermission")
     private fun startTxLoop(myGen: Int, voxMonitor: Boolean) {
         txThread = thread(start = true, name = "MicGame-TX-$myGen") {
-            val useLowData = lowDataMode
-            val frameSamples = if (useLowData) 960 else 640 // 60ms in Low-Data (16 pkt/s) vs 40ms (25 pkt/s)
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -840,17 +859,14 @@ class VoiceEngine(
 
                     if (shouldTransmit) {
                         dtxTrailingSilenceSent = false
-                        val payloadPcm = if (useLowData) downsample2x(pcm, readTotal) else pcm
-                        val payloadCount = if (useLowData) payloadPcm.size else readTotal
-                        val encoded = ImaAdpcmCodec.encode(payloadPcm, payloadCount, adpcmState)
+                        val encoded = ImaAdpcmCodec.encode(pcm, readTotal, adpcmState)
                         val packet = ByteArray(10 + encoded.size)
                         System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
                         System.arraycopy(encoded, 0, packet, 10, encoded.size)
                         signaling.publishAudio(packet)
                     } else if (!dtxTrailingSilenceSent) {
-                        // True DTX: send 1 quiet fade-out packet, then 0 bytes/sec until speech resumes
                         dtxTrailingSilenceSent = true
-                        val silence = ShortArray(if (useLowData) readTotal / 2 else readTotal)
+                        val silence = ShortArray(readTotal)
                         val encoded = ImaAdpcmCodec.encode(silence, silence.size, adpcmState)
                         val packet = ByteArray(10 + encoded.size)
                         System.arraycopy(myPeerIdBytes, 0, packet, 0, 10)
@@ -878,40 +894,71 @@ class VoiceEngine(
     }
 
     /**
-     * TX processing: 120 Hz rumble cut + adaptive noise gate (with hangover) + Smart TX AGC.
-     * Returns true when speech gate is open (for True DTX & VOX).
+     * TX processing with Human-Speech VAD:
+     * Combines 140Hz rumble cut + 300-2600Hz speech-band energy ratio + Zero-Crossing Rate (ZCR)
+     * + 2-frame onset confirmation (for VOX) so game engines/gunfire/clicks do not trigger transmission.
      */
     private fun processMicPcm(pcm: ShortArray, count: Int, voxMode: Boolean): Boolean {
         val gain = micGain
-        var sumSq = 0.0
+        var sumSqTotal = 0.0
+        var sumSqSpeech = 0.0
+        var zeroCrossings = 0
+        var prevSign = false
         var peak = 0.02f
+
         for (i in 0 until count) {
             val hp = txHp.process(pcm[i].toFloat() / 32768f)
             val a = abs(hp)
             if (a > peak) peak = a
             pcm[i] = (hp * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-            sumSq += hp * hp
+            sumSqTotal += hp * hp
+
+            val speech = vadLp.process(vadHp.process(hp))
+            sumSqSpeech += speech * speech
+            val sign = speech >= 0f
+            if (i > 0 && sign != prevSign) zeroCrossings++
+            prevSign = sign
         }
 
-        val rms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
+        val totalRms = sqrt(sumSqTotal / count.coerceAtLeast(1)).toFloat()
+        val speechRms = sqrt(sumSqSpeech / count.coerceAtLeast(1)).toFloat()
+        val speechRatio = speechRms / (totalRms + 1e-5f)
+        val zcr = zeroCrossings.toFloat() / count.coerceAtLeast(1)
+
+        val isHumanSpeechFrame = if (voxMode) {
+            // Strict human speech signature: strong 300-2600Hz formant energy + vocal ZCR range
+            speechRatio > 0.50f && zcr in 0.035f..0.38f
+        } else {
+            // Slightly relaxed for Noise Gate so whispers still pass
+            speechRatio > 0.40f && zcr in 0.025f..0.45f
+        }
+
         val gateOn = if (strongNoiseGate || voxMode) {
-            if (rms < ambientFloor) {
-                ambientFloor = ambientFloor * 0.85f + rms * 0.15f
+            if (!isHumanSpeechFrame || speechRms < ambientFloor) {
+                ambientFloor = ambientFloor * 0.86f + speechRms * 0.14f
             } else {
-                ambientFloor = (ambientFloor * 0.993f + rms * 0.007f).coerceAtMost(0.036f)
+                ambientFloor = (ambientFloor * 0.994f + speechRms * 0.006f).coerceAtMost(0.038f)
             }
-            val multiplier = if (voxMode) 2.4f else 1.85f
-            val minThresh = if (voxMode) 0.024f else 0.016f
+
+            val multiplier = if (voxMode) 2.5f else 1.85f
+            val minThresh = if (voxMode) 0.026f else 0.016f
             val threshold = maxOf(minThresh, ambientFloor * multiplier)
-            val maxHangover = if (voxMode) 12 else 7
-            if (rms > threshold) {
-                gateHangoverFrames = maxHangover
-            } else if (gateHangoverFrames > 0) {
-                gateHangoverFrames--
+            val frameTriggered = isHumanSpeechFrame && speechRms > threshold
+
+            if (frameTriggered) {
+                vadConfirmCount++
+                val requiredConfirm = if (voxMode) 2 else 1
+                if (vadConfirmCount >= requiredConfirm) {
+                    gateHangoverFrames = if (voxMode) 9 else 5 // ~540ms VOX hold / 300ms gate hold
+                }
+            } else {
+                vadConfirmCount = 0
+                if (gateHangoverFrames > 0) gateHangoverFrames--
             }
+
             val active = gateHangoverFrames > 0
             val targetGate = if (active) 1.0f else 0.0f
-            val step = if (targetGate > gateEnvelope) 0.60f else 0.22f
+            val step = if (targetGate > gateEnvelope) 0.65f else 0.25f
             gateEnvelope += (targetGate - gateEnvelope) * step
             active || gateEnvelope > 0.12f
         } else {
@@ -919,10 +966,9 @@ class VoiceEngine(
             true
         }
 
-        // Smart TX Auto-Leveling AGC so ADPCM uses full bit depth without hiss on quiet mics
         if (gateOn && peak > 0.025f) {
             val desired = (0.55f / peak).coerceIn(0.8f, 3.2f)
-            txAgcGain += (desired - txAgcGain) * 0.12f
+            txAgcGain += (desired - txAgcGain) * 0.14f
         }
 
         val totalGain = gain * gateEnvelope * txAgcGain
@@ -933,14 +979,10 @@ class VoiceEngine(
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }
-        notifyLevels(if (gateOn) (rms * gateEnvelope * 4.0f).coerceIn(0f, 1f) else 0f, currentRxLevel)
+        notifyLevels(if (gateOn) (speechRms * gateEnvelope * 4.2f).coerceIn(0f, 1f) else 0f, currentRxLevel)
         return gateOn
     }
 
-    /**
-     * Clean Voice Post-Filter when Radio Filter is OFF:
-     * Removes 4-bit ADPCM stair-step hiss + applies gentle voice AGC for clear gaming comms.
-     */
     private fun applyCleanVoicePostFilter(pcm: ShortArray) {
         var peak = 0.04f
         for (i in pcm.indices) {

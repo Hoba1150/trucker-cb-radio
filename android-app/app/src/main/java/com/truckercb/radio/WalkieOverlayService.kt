@@ -231,9 +231,6 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         if (intent.hasExtra(EXTRA_NOISE_GATE)) {
             voiceEngine.strongNoiseGate = intent.getBooleanExtra(EXTRA_NOISE_GATE, true)
         }
-        if (intent.hasExtra(EXTRA_LOW_DATA)) {
-            voiceEngine.lowDataMode = intent.getBooleanExtra(EXTRA_LOW_DATA, true)
-        }
         if (intent.hasExtra(EXTRA_ACCENT_COLOR)) {
             accentColor = intent.getIntExtra(EXTRA_ACCENT_COLOR, Color.parseColor("#FF9800"))
         }

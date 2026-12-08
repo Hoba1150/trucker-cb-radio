@@ -12,21 +12,37 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Hybrid CB Sound Engine:
- * Plays user-selected local audio files when customized, or falls back to
- * zero-latency procedural squelch, Roger Beep, reaction pop, alert tones, and static.
+ * Hybrid CB & Gaming Sound Engine:
+ * Supports user-imported local audio files AND 4 distinct built-in procedural presets
+ * for every slot (open, close, static, alert).
  */
 class RadioSoundEngine(context: Context) {
 
     private val appContext = context.applicationContext
     private val sampleRate = 22050
-    private val openPcm: ShortArray = buildOpenSquelchPcm()
-    private val closePcm: ShortArray = buildCloseRogerBeepPcm()
-    private val reactionPopPcm: ShortArray = buildReactionPopPcm()
-    private val pingRadarPcm: ShortArray = buildToneSequencePcm(listOf(1900.0 to 55, 0.0 to 35, 2200.0 to 70))
-    private val pingBrakePcm: ShortArray = buildToneSequencePcm(listOf(1400.0 to 70, 0.0 to 25, 950.0 to 110))
-    private val pingFuelPcm: ShortArray = buildToneSequencePcm(listOf(1100.0 to 45, 0.0 to 30, 1100.0 to 45, 0.0 to 30, 1500.0 to 65))
-    private val pingTurnPcm: ShortArray = buildToneSequencePcm(listOf(1200.0 to 45, 1600.0 to 65))
+
+    private val openPresets: List<ShortArray> = listOf(
+        buildOpenSquelchPcm(),
+        buildToneSequencePcm(listOf(1250.0 to 30, 1950.0 to 40)),
+        buildPopChirpPcm(620.0, 1280.0, 50),
+        buildToneSequencePcm(listOf(2100.0 to 45, 0.0 to 20, 2100.0 to 45))
+    )
+
+    private val closePresets: List<ShortArray> = listOf(
+        buildCloseRogerBeepPcm(),
+        buildToneSequencePcm(listOf(1550.0 to 45, 0.0 to 25, 1150.0 to 40, 0.0 to 25, 1550.0 to 55)),
+        buildPopChirpPcm(1200.0, 520.0, 65),
+        buildToneSequencePcm(listOf(1800.0 to 35, 1400.0 to 35, 1000.0 to 45))
+    )
+
+    private val alertPresets: List<ShortArray> = listOf(
+        buildToneSequencePcm(listOf(1700.0 to 50, 0.0 to 30, 2100.0 to 65)),
+        buildToneSequencePcm(listOf(1350.0 to 70, 0.0 to 30, 950.0 to 105)),
+        buildToneSequencePcm(listOf(2250.0 to 45, 0.0 to 25, 2250.0 to 45, 0.0 to 25, 2500.0 to 65)),
+        buildToneSequencePcm(listOf(880.0 to 55, 1175.0 to 80))
+    )
+
+    private val reactionPopPcm: ShortArray = buildPopChirpPcm(700.0, 1450.0, 55)
 
     @Volatile
     var effectsEnabled: Boolean = true
@@ -53,14 +69,16 @@ class RadioSoundEngine(context: Context) {
         if (!effectsEnabled) return
         val custom = AppConfigStore.getCustomSoundFile(appContext, AppConfigStore.SoundSlot.OPEN)
         if (custom != null && playCustomFile(custom, volume = 0.70f)) return
-        playOnce(openPcm, volume = 0.55f)
+        val idx = AppConfigStore.getSoundPresetIndex(appContext, AppConfigStore.SoundSlot.OPEN)
+        playOnce(openPresets[idx], volume = 0.55f)
     }
 
     fun playMicClose() {
         if (!effectsEnabled) return
         val custom = AppConfigStore.getCustomSoundFile(appContext, AppConfigStore.SoundSlot.CLOSE)
         if (custom != null && playCustomFile(custom, volume = 0.70f)) return
-        playOnce(closePcm, volume = 0.50f)
+        val idx = AppConfigStore.getSoundPresetIndex(appContext, AppConfigStore.SoundSlot.CLOSE)
+        playOnce(closePresets[idx], volume = 0.50f)
     }
 
     fun playReactionPop() {
@@ -72,11 +90,16 @@ class RadioSoundEngine(context: Context) {
         if (!effectsEnabled) return
         val custom = AppConfigStore.getCustomSoundFile(appContext, AppConfigStore.SoundSlot.ALERT)
         if (custom != null && playCustomFile(custom, volume = 0.80f)) return
-        val pcm = when (code) {
-            "radar", "enemy" -> pingRadarPcm
-            "brake", "help" -> pingBrakePcm
-            "fuel", "breakdown", "attack" -> pingFuelPcm
-            else -> pingTurnPcm
+        val presetIdx = AppConfigStore.getSoundPresetIndex(appContext, AppConfigStore.SoundSlot.ALERT)
+        val pcm = if (presetIdx == 0) {
+            when (code) {
+                "enemy", "radar" -> alertPresets[2]
+                "brake", "help" -> alertPresets[1]
+                "safe" -> alertPresets[3]
+                else -> alertPresets[0]
+            }
+        } else {
+            alertPresets[presetIdx]
         }
         playOnce(pcm, volume = 0.65f)
     }
@@ -108,7 +131,7 @@ class RadioSoundEngine(context: Context) {
 
     private fun playCustomFile(file: File, volume: Float): Boolean {
         return try {
-            val mp = MediaPlayer().apply {
+            MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -133,7 +156,7 @@ class RadioSoundEngine(context: Context) {
                 prepare()
                 start()
             }
-            mp != null
+            true
         } catch (_: Throwable) {
             false
         }
@@ -180,6 +203,7 @@ class RadioSoundEngine(context: Context) {
             }
         }
 
+        val staticPreset = AppConfigStore.getSoundPresetIndex(appContext, AppConfigStore.SoundSlot.STATIC)
         staticThread = thread(start = true, name = "CB-Static") {
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
@@ -207,6 +231,7 @@ class RadioSoundEngine(context: Context) {
 
             val chunk = ShortArray(1024)
             var lastSample = 0f
+            var humPhase = 0.0
             try {
                 val duckFactor = if (ducked) 0.25f else 1.0f
                 track.setVolume((staticVolume * 0.28f * duckFactor).coerceIn(0f, 0.35f))
@@ -216,9 +241,32 @@ class RadioSoundEngine(context: Context) {
                     track.setVolume((staticVolume * 0.28f * df).coerceIn(0f, 0.35f))
                     for (i in chunk.indices) {
                         val white = Random.nextFloat() * 2f - 1f
-                        lastSample = lastSample * 0.65f + white * 0.35f
-                        val crackle = if (Random.nextInt(900) == 0) 0.7f else 1.0f
-                        chunk[i] = (lastSample * crackle * 11000f).toInt()
+                        val sample = when (staticPreset) {
+                            1 -> {
+                                // Soft FM air hiss
+                                lastSample = lastSample * 0.45f + white * 0.55f
+                                lastSample * 8000f
+                            }
+                            2 -> {
+                                // Light intermittent crackle
+                                lastSample = lastSample * 0.72f + white * 0.28f
+                                val spike = if (Random.nextInt(320) == 0) 2.2f else 0.7f
+                                lastSample * spike * 9500f
+                            }
+                            3 -> {
+                                // Low cabin hum + faint noise
+                                humPhase += 2.0 * PI * 110.0 / sampleRate
+                                lastSample = lastSample * 0.80f + white * 0.20f
+                                (sin(humPhase).toFloat() * 0.35f + lastSample * 0.5f) * 9000f
+                            }
+                            else -> {
+                                // Warm CB radio static
+                                lastSample = lastSample * 0.65f + white * 0.35f
+                                val crackle = if (Random.nextInt(900) == 0) 0.7f else 1.0f
+                                lastSample * crackle * 11000f
+                            }
+                        }
+                        chunk[i] = sample.toInt()
                             .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                             .toShort()
                     }
@@ -304,8 +352,7 @@ class RadioSoundEngine(context: Context) {
                 lp = lp * 0.4f + n * 0.6f
                 lp * 0.8f
             } else {
-                val phase = 2.0 * PI * 1850.0 * i / sampleRate
-                sin(phase).toFloat() * 0.9f
+                sin(2.0 * PI * 1850.0 * i / sampleRate).toFloat() * 0.9f
             }
             out[i] = (s * env * 22000f).toInt().toShort()
         }
@@ -334,15 +381,15 @@ class RadioSoundEngine(context: Context) {
         return out
     }
 
-    private fun buildReactionPopPcm(): ShortArray {
-        val totalSamples = (sampleRate * 0.055).toInt()
+    private fun buildPopChirpPcm(startFreq: Double, endFreq: Double, durationMs: Int): ShortArray {
+        val totalSamples = (sampleRate * durationMs) / 1000
         val out = ShortArray(totalSamples)
         for (i in 0 until totalSamples) {
             val t = i.toFloat() / totalSamples
-            val freq = 700.0 + 750.0 * t
+            val freq = startFreq + (endFreq - startFreq) * t
             val env = (1f - t) * (1f - t)
             val s = sin(2.0 * PI * freq * i / sampleRate).toFloat()
-            out[i] = (s * env * 16000f).toInt().toShort()
+            out[i] = (s * env * 17500f).toInt().toShort()
         }
         return out
     }
