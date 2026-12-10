@@ -227,14 +227,18 @@ class WebRtcMesh(
         val totalFrames = totalBytes / (2 * channels)
         if (totalFrames <= 0) return
 
-        // Resample/decimate cleanly to 16kHz mono for VoiceEngine VAD, VOX, Wave, & Relay
-        val outCount = (totalFrames * 16000) / sampleRate
-        val pcm16k = ShortArray(outCount.coerceAtLeast(1))
+        // Anti-aliased box-average downsample to 16kHz mono for VoiceEngine VAD, VOX, Wave, & Relay
+        val outCount = ((totalFrames * 16000) / sampleRate).coerceAtLeast(1)
+        val pcm16k = ShortArray(outCount)
         val step = sampleRate.toFloat() / 16000f
-        for (i in pcm16k.indices) {
-            val srcFrame = (i * step).toInt().coerceIn(0, totalFrames - 1)
-            val byteIdx = srcFrame * channels * 2
-            pcm16k[i] = dup.getShort(byteIdx)
+        for (i in 0 until outCount) {
+            val startF = (i * step).toInt().coerceIn(0, totalFrames - 1)
+            val endF = ((i + 1) * step).toInt().coerceIn(startF + 1, totalFrames)
+            var sum = 0
+            for (f in startF until endF) {
+                sum += dup.getShort(f * channels * 2).toInt()
+            }
+            pcm16k[i] = (sum / (endF - startF).coerceAtLeast(1)).toShort()
         }
 
         val gainScale = listener.onProcessWebRtcMicFrame(pcm16k, pcm16k.size)
@@ -317,7 +321,7 @@ class WebRtcMesh(
                 try {
                     s.pc.getStats { report ->
                         for (stat in report.statsMap.values) {
-                            if (stat.type == "inbound-rtp" || stat.type == "media-source" || stat.type == "track") {
+                            if (stat.type == "inbound-rtp") {
                                 val lvlObj = stat.members["audioLevel"] as? Number
                                 if (lvlObj != null) {
                                     val v = lvlObj.toFloat().coerceIn(0f, 1f)
@@ -327,7 +331,8 @@ class WebRtcMesh(
                         }
                         pending--
                         if (pending <= 0) {
-                            onLevel((maxLvl * 3.0f).coerceIn(0f, 1f))
+                            val clean = if (maxLvl < 0.028f) 0f else ((maxLvl - 0.028f) * 3.2f).coerceIn(0f, 1f)
+                            onLevel(clean)
                         }
                     }
                 } catch (_: Throwable) {

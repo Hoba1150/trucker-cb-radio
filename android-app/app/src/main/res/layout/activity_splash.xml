@@ -1,52 +1,89 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#121417"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="28dp">
+    android:background="#0B0E14">
 
     <ImageView
-        android:id="@+id/ivSplashLogo"
-        android:layout_width="112dp"
-        android:layout_height="112dp"
-        android:alpha="0"
-        android:contentDescription="Mic Game Logo"
-        android:src="@mipmap/ic_launcher" />
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Splash Background"
+        android:scaleType="centerCrop"
+        android:src="@drawable/bg_splash_art" />
 
-    <TextView
-        android:id="@+id/tvSplashTitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:alpha="0"
-        android:text="Mic Game"
-        android:textColor="#FF9800"
-        android:textSize="30sp"
-        android:textStyle="bold" />
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#80080B10" />
 
-    <TextView
-        android:id="@+id/tvSplashSalawat"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:alpha="0"
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:gravity="center"
-        android:text="اللهم صلِّ وسلم على نبينا محمد ﷺ"
-        android:textColor="#00E676"
-        android:textSize="17sp"
-        android:textStyle="bold" />
+        android:orientation="vertical"
+        android:padding="28dp">
 
-    <TextView
-        android:id="@+id/tvSplashRights"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="42dp"
-        android:alpha="0"
-        android:gravity="center"
-        android:text="جميع الحقوق محفوظة © عبدالوهاب محمد"
-        android:textColor="#B0BEC5"
-        android:textSize="13sp" />
+        <ImageView
+            android:id="@+id/ivSplashLogo"
+            android:layout_width="110dp"
+            android:layout_height="110dp"
+            android:alpha="0"
+            android:contentDescription="Mic Game Logo"
+            android:src="@mipmap/ic_launcher" />
 
-</LinearLayout>
+        <TextView
+            android:id="@+id/tvSplashTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:alpha="0"
+            android:text="Mic Game"
+            android:textColor="#FF9800"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="تواصل صوتي فوري ونقي فوق جميع الألعاب"
+            android:textColor="#80DEEA"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tvSplashSalawat"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:alpha="0"
+            android:background="@drawable/bg_pill_chip"
+            android:backgroundTint="#CC111A14"
+            android:gravity="center"
+            android:paddingStart="18dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="8dp"
+            android:text="اللهم صلِّ وسلم على نبينا محمد ﷺ"
+            android:textColor="#00E676"
+            android:textSize="15.5sp"
+            android:textStyle="bold" />
+
+        <ProgressBar
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:indeterminateTint="#FF9800" />
+
+        <TextView
+            android:id="@+id/tvSplashRights"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="26dp"
+            android:alpha="0"
+            android:gravity="center"
+            android:text="جميع الحقوق محفوظة © عبدالوهاب محمد"
+            android:textColor="#CFD8DC"
+            android:textSize="12.5sp" />
+    </LinearLayout>
+</FrameLayout>

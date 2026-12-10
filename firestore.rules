@@ -1,0 +1,130 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Project: mic-game-stats-2026
+//
+// Collection: installs
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable via path/auth match, must equal request.auth.uid)
+//   - deviceModel: string (required, 1..80 chars)
+//   - androidSdk: int (required, 21..60)
+//   - appVersion: string (required, 1..24 chars)
+//   - versionCode: int (required, 1..100000)
+//   - lastNickname: string (required, 0..32 chars)
+//   - firstSeenAt: int (required, > 0, immutable on update)
+//   - lastSeenAt: int (required, >= firstSeenAt)
+//
+// Collection: active_sessions
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, must equal request.auth.uid)
+//   - room: string (required, 4-digit numeric string matching ^[0-9]{4}$)
+//   - name: string (required, 1..32 chars)
+//   - deviceModel: string (required, 1..80 chars)
+//   - appVersion: string (required, 1..24 chars)
+//   - joinedAt: int (required, > 0)
+//   - lastSeenAt: int (required, >= joinedAt)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user is the designated admin
+    function isAdmin() {
+      return isSignedIn() && request.auth.uid == "aDYWacNFolaiddaCyAfCZ7uzhyn2";
+    }
+
+    // Check if the authenticated user owns the document path
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Validate exact schema keys (both required and allowed)
+    function hasExactFields(data, fields) {
+      return data.keys().hasOnly(fields) && data.keys().hasAll(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidInstall(data, uid) {
+      return hasExactFields(data, [
+               'uid',
+               'deviceModel',
+               'androidSdk',
+               'appVersion',
+               'versionCode',
+               'lastNickname',
+               'firstSeenAt',
+               'lastSeenAt'
+             ]) &&
+             data.uid is string && data.uid == uid &&
+             data.deviceModel is string && data.deviceModel.size() > 0 && data.deviceModel.size() <= 80 &&
+             data.androidSdk is int && data.androidSdk >= 21 && data.androidSdk <= 60 &&
+             data.appVersion is string && data.appVersion.size() > 0 && data.appVersion.size() <= 24 &&
+             data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 100000 &&
+             data.lastNickname is string && data.lastNickname.size() <= 32 &&
+             data.firstSeenAt is int && data.firstSeenAt > 0 &&
+             data.lastSeenAt is int && data.lastSeenAt >= data.firstSeenAt;
+    }
+
+    function isValidActiveSession(data, uid) {
+      return hasExactFields(data, [
+               'uid',
+               'room',
+               'name',
+               'deviceModel',
+               'appVersion',
+               'joinedAt',
+               'lastSeenAt'
+             ]) &&
+             data.uid is string && data.uid == uid &&
+             data.room is string && data.room.matches('^[0-9]{4}$') &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 32 &&
+             data.deviceModel is string && data.deviceModel.size() > 0 && data.deviceModel.size() <= 80 &&
+             data.appVersion is string && data.appVersion.size() > 0 && data.appVersion.size() <= 24 &&
+             data.joinedAt is int && data.joinedAt > 0 &&
+             data.lastSeenAt is int && data.lastSeenAt >= data.joinedAt;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /installs/{uid} {
+      allow read: if isAdmin() || isOwner(uid);
+      allow create: if isOwner(uid) && isValidInstall(request.resource.data, uid);
+      allow update: if isOwner(uid) &&
+                       isValidInstall(request.resource.data, uid) &&
+                       request.resource.data.firstSeenAt == resource.data.firstSeenAt;
+      allow delete: if isAdmin();
+    }
+
+    match /active_sessions/{uid} {
+      allow read: if isAdmin() || isOwner(uid);
+      allow create: if isOwner(uid) && isValidActiveSession(request.resource.data, uid);
+      allow update: if isOwner(uid) && isValidActiveSession(request.resource.data, uid);
+      allow delete: if isAdmin() || isOwner(uid);
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

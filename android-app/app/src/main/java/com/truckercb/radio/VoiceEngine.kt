@@ -563,8 +563,9 @@ class VoiceEngine(
         val gen = txGeneration.incrementAndGet()
         if (talking) {
             if (duckGameAudio) requestGameDuck()
-            ambientFloor = 0.014f
-            gateHangoverFrames = 0
+            ambientFloor = 0.005f
+            gateHangoverFrames = 20
+            gateEnvelope = 1.0f
             vadConfirmCount = 0
             dtxTrailingSilenceSent = false
             synchronized(relayAccumLock) {
@@ -1339,29 +1340,31 @@ class VoiceEngine(
         val zcr = zeroCrossings.toFloat() / count.coerceAtLeast(1)
 
         val isHumanSpeechFrame = if (voxMode) {
-            speechRatio > 0.50f && zcr in 0.035f..0.38f
+            speechRatio > 0.36f && zcr in 0.02f..0.46f
         } else {
-            speechRatio > 0.40f && zcr in 0.025f..0.45f
+            // When user explicitly holds PTT / opens Toggle, never block their voice by pitch/ZCR
+            true
         }
 
         val frameMs = (count * 1000f / sampleRate).coerceAtLeast(5f)
-        val gateOn = if (strongNoiseGate || voxMode) {
-            if (!isHumanSpeechFrame || speechRms < ambientFloor) {
-                ambientFloor = ambientFloor * 0.86f + speechRms * 0.14f
+        val gateOn = if (voxMode || strongNoiseGate) {
+            val energyMetric = if (voxMode) speechRms else totalRms
+            if (!isHumanSpeechFrame || energyMetric < ambientFloor) {
+                ambientFloor = ambientFloor * 0.86f + energyMetric * 0.14f
             } else {
-                ambientFloor = (ambientFloor * 0.994f + speechRms * 0.006f).coerceAtMost(0.038f)
+                ambientFloor = (ambientFloor * 0.994f + energyMetric * 0.006f).coerceAtMost(0.025f)
             }
 
-            val multiplier = if (voxMode) 2.5f else 1.85f
-            val minThresh = if (voxMode) 0.026f else 0.016f
+            val multiplier = if (voxMode) 2.3f else 1.45f
+            val minThresh = if (voxMode) 0.022f else 0.006f
             val threshold = maxOf(minThresh, ambientFloor * multiplier)
-            val frameTriggered = isHumanSpeechFrame && speechRms > threshold
+            val frameTriggered = isHumanSpeechFrame && energyMetric > threshold
 
             if (frameTriggered) {
                 vadConfirmCount++
-                val requiredConfirm = if (voxMode) (90f / frameMs).toInt().coerceAtLeast(2) else 1
+                val requiredConfirm = if (voxMode) (80f / frameMs).toInt().coerceAtLeast(2) else 1
                 if (vadConfirmCount >= requiredConfirm) {
-                    val holdMs = if (voxMode) 540f else 300f
+                    val holdMs = if (voxMode) 560f else 480f
                     gateHangoverFrames = (holdMs / frameMs).toInt().coerceAtLeast(3)
                 }
             } else {
@@ -1371,7 +1374,7 @@ class VoiceEngine(
 
             val active = gateHangoverFrames > 0
             val targetGate = if (active) 1.0f else 0.0f
-            val step = if (targetGate > gateEnvelope) 0.65f else 0.25f
+            val step = if (targetGate > gateEnvelope) 0.72f else 0.25f
             gateEnvelope += (targetGate - gateEnvelope) * step
             active || gateEnvelope > 0.12f
         } else {
@@ -1428,12 +1431,14 @@ class VoiceEngine(
     }
 
     private fun notifyLevels(tx: Float, rx: Float) {
-        currentTxLevel = tx
-        currentRxLevel = rx
+        val cleanTx = if (!isTransmitting && !isVoxActive) 0f else if (tx < 0.035f) 0f else tx
+        val cleanRx = if (activeTalkers.isEmpty()) 0f else if (rx < 0.035f) 0f else rx
+        currentTxLevel = cleanTx
+        currentRxLevel = cleanRx
         val now = System.currentTimeMillis()
-        if (now - lastLevelNotifyMs >= 33L || (tx == 0f && rx == 0f)) {
+        if (now - lastLevelNotifyMs >= 33L || (cleanTx == 0f && cleanRx == 0f)) {
             lastLevelNotifyMs = now
-            listener.onAudioLevel(tx, rx)
+            listener.onAudioLevel(cleanTx, cleanRx)
         }
     }
 

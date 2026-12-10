@@ -188,22 +188,12 @@ class AppUpdater(private val activity: Activity) {
     }
 
     private fun showUpdateDialog(versionName: String, notes: String, apkUrl: String) {
-        val msg = buildString {
-            append("يتوفر تحديث جديد للتطبيق ($versionName).")
-            if (notes.isNotBlank()) {
-                append("\n\n")
-                append(notes)
-            }
+        val intent = Intent(activity, UpdateActivity::class.java).apply {
+            putExtra(UpdateActivity.EXTRA_VERSION_NAME, versionName)
+            putExtra(UpdateActivity.EXTRA_NOTES, notes)
+            putExtra(UpdateActivity.EXTRA_APK_URL, apkUrl)
         }
-
-        AlertDialog.Builder(activity)
-            .setTitle("تحديث جديد متاح 🚀")
-            .setMessage(msg)
-            .setPositiveButton("تحديث الآن") { _, _ ->
-                downloadAndInstall(apkUrl)
-            }
-            .setNegativeButton("لاحقاً", null)
-            .show()
+        activity.startActivity(intent)
     }
 
     private fun downloadAndInstall(apkUrl: String) {

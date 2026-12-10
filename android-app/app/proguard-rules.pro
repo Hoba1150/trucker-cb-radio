@@ -1,2 +1,6 @@
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
+-keep class com.truckercb.radio.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keepattributes Signature,InnerClasses,EnclosingMethod

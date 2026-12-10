@@ -85,6 +85,9 @@ class MainActivity : AppCompatActivity() {
     private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingMinimizeAfterConnect: Boolean = false
     private var suppressControlCallbacks: Boolean = false
+    private lateinit var statsClient: FirebaseStatsClient
+    private var adminTapCount = 0
+    private var adminLastTapMs = 0L
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -150,12 +153,30 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Throwable) {
             "1.4.0"
         }
-        findViewById<TextView>(R.id.tvVersionBadge).text = versionName
+        val versionBadge = findViewById<TextView>(R.id.tvVersionBadge)
+        versionBadge.text = versionName
         findViewById<TextView>(R.id.tvDrawerVersion).text = "الإصدار $versionName"
 
+        statsClient = FirebaseStatsClient(this)
         etNickname.setText(prefs.getString("nickname", "لاعب 1"))
         val savedRoom = prefs.getString("room", "4829") ?: "4829"
         etRoomCode.setText(savedRoom.filter { it.isDigit() }.take(4).padStart(4, '0'))
+        statsClient.registerDeviceInstall(etNickname.text.toString())
+
+        versionBadge.setOnLongClickListener {
+            openSecretAdminDashboard()
+            true
+        }
+        versionBadge.setOnClickListener {
+            val now = System.currentTimeMillis()
+            if (now - adminLastTapMs > 2000L) adminTapCount = 0
+            adminLastTapMs = now
+            adminTapCount++
+            if (adminTapCount >= 5) {
+                adminTapCount = 0
+                openSecretAdminDashboard()
+            }
+        }
         handleIncomingDeepLink(intent)
 
         val remoteSubtitle = prefs.getString("remote_subtitle", "").orEmpty()
@@ -671,6 +692,129 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 101 && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
             startRadioIfPermitted(minimizeApp = false)
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::statsClient.isInitialized) {
+            statsClient.release()
+        }
+    }
+
+    private fun openSecretAdminDashboard() {
+        if (!statsClient.hasSavedAdminSession()) {
+            showAdminLoginDialog()
+        } else {
+            loadAndShowAdminDashboard()
+        }
+    }
+
+    private fun showAdminLoginDialog() {
+        val d = resources.displayMetrics.density
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * d).toInt(), (10 * d).toInt(), (18 * d).toInt(), (6 * d).toInt())
+        }
+        val emailEt = EditText(this).apply {
+            hint = "بريد المدير"
+            setText(statsClient.getSavedAdminEmail())
+            setSingleLine(true)
+        }
+        val passEt = EditText(this).apply {
+            hint = "كلمة المرور"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val hintTv = TextView(this).apply {
+            text = "ملاحظة: راجع بريدك Gmail لضبط كلمة المرور إذا كانت أول مرة."
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#90A4AE"))
+            setPadding(0, (8 * d).toInt(), 0, 0)
+        }
+        box.addView(emailEt)
+        box.addView(passEt)
+        box.addView(hintTv)
+
+        AlertDialog.Builder(this)
+            .setTitle("🔐 لوحة المدير السرية")
+            .setView(box)
+            .setPositiveButton("دخول") { _, _ ->
+                val email = emailEt.text.toString().trim()
+                val pass = passEt.text.toString()
+                if (email.isEmpty() || pass.isEmpty()) {
+                    Toast.makeText(this, "أدخل البريد وكلمة المرور", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                Toast.makeText(this, "جاري التحقق...", Toast.LENGTH_SHORT).show()
+                statsClient.signInAdmin(email, pass) { ok, err ->
+                    runOnUiThread {
+                        if (isFinishing) return@runOnUiThread
+                        if (ok) {
+                            loadAndShowAdminDashboard()
+                        } else {
+                            Toast.makeText(this, err ?: "فشل تسجيل الدخول", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun loadAndShowAdminDashboard() {
+        Toast.makeText(this, "📊 جاري جلب إحصائيات التطبيق...", Toast.LENGTH_SHORT).show()
+        statsClient.fetchAdminSnapshot { snap, err ->
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (err == "AUTH_REQUIRED") {
+                    statsClient.clearAdminSession()
+                    showAdminLoginDialog()
+                    return@runOnUiThread
+                }
+                if (snap == null) {
+                    AlertDialog.Builder(this)
+                        .setTitle("⚠️ تعذر التحميل")
+                        .setMessage(err ?: "حدث خطأ غير معروف")
+                        .setPositiveButton("إعادة المحاولة") { _, _ -> loadAndShowAdminDashboard() }
+                        .setNeutralButton("تغيير الحساب") { _, _ ->
+                            statsClient.clearAdminSession()
+                            showAdminLoginDialog()
+                        }
+                        .setNegativeButton("إغلاق", null)
+                        .show()
+                    return@runOnUiThread
+                }
+
+                val body = buildString {
+                    append("📱 إجمالي الهواتف المثبّت عليها التطبيق: ${snap.totalInstalls}\n")
+                    append("📅 نشطون خلال آخر 24 ساعة: ${snap.activeToday}\n")
+                    append("🟢 اللاعبون المتصلون الآن: ${snap.activeUsersNow}\n")
+                    append("📻 الغرف النشطة حالياً: ${snap.activeRooms.size}\n\n")
+                    if (snap.activeRooms.isEmpty()) {
+                        append("لا توجد غرف نشطة في هذه اللحظة.")
+                    } else {
+                        append("━━ تفاصيل الغرف النشطة ━━\n")
+                        for (room in snap.activeRooms) {
+                            append("\n🔹 غرفة #${room.room} (${room.members.size} متصل):\n")
+                            for (m in room.members) {
+                                append("  • ${m.name}  |  ${m.deviceModel} (v${m.appVersion})\n")
+                            }
+                        }
+                    }
+                }
+
+                AlertDialog.Builder(this)
+                    .setTitle("📊 لوحة إدارة Mic Game")
+                    .setMessage(body)
+                    .setPositiveButton("🔄 تحديث") { _, _ -> loadAndShowAdminDashboard() }
+                    .setNeutralButton("تسجيل خروج") { _, _ ->
+                        statsClient.clearAdminSession()
+                        Toast.makeText(this, "تم تسجيل خروج المدير", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("إغلاق", null)
+                    .show()
+            }
         }
     }
 }

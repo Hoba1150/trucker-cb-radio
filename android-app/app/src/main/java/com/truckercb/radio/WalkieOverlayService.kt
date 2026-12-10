@@ -111,7 +111,20 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     private lateinit var soundEngine: RadioSoundEngine
     private lateinit var voiceEngine: VoiceEngine
+    private lateinit var statsClient: FirebaseStatsClient
     private var wakeLock: PowerManager.WakeLock? = null
+    private var statsHeartbeatActive = false
+
+    private val statsHeartbeatRunnable = object : Runnable {
+        override fun run() {
+            if (!isDestroying && isConnected && currentRoomCode.isNotEmpty()) {
+                statsClient.reportRoomHeartbeat(currentRoomCode, currentNickname)
+                mainHandler.postDelayed(this, 90_000L)
+            } else {
+                statsHeartbeatActive = false
+            }
+        }
+    }
 
     private var currentRoomCode = ""
     private var currentNickname = ""
@@ -145,6 +158,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         soundEngine = RadioSoundEngine(this)
         voiceEngine = VoiceEngine(this, this)
+        statsClient = FirebaseStatsClient(this)
         activeAlerts = AppConfigStore.loadAlerts(this)
         acquireWakeLock()
         if (Settings.canDrawOverlays(this)) {
@@ -784,15 +798,15 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         val d = resources.displayMetrics.density
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
-        val popupW = (245 * d).toInt()
+        val popupW = (206 * d).toInt()
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+            setPadding((9 * d).toInt(), (7 * d).toInt(), (9 * d).toInt(), (7 * d).toInt())
             background = GradientDrawable().apply {
-                cornerRadius = 18f * d
-                setColor(Color.parseColor("#EB151A23"))
-                setStroke((1.5f * d).toInt(), accentColor)
+                cornerRadius = 14f * d
+                setColor(Color.parseColor("#C910141C"))
+                setStroke((1f * d).toInt(), accentColor)
             }
             setOnTouchListener { _, ev ->
                 if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
@@ -806,15 +820,15 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
         populatePeersCard(card)
 
-        val ovH = overlayView?.height ?: (110 * d).toInt()
-        val estH = (220 * d).toInt()
+        val ovH = overlayView?.height ?: (100 * d).toInt()
+        val estH = (175 * d).toInt()
         val showAbove = layoutParams.y + ovH + estH > screenH
         val targetY = if (showAbove) {
-            (layoutParams.y - estH).coerceAtLeast(16)
+            (layoutParams.y - estH).coerceAtLeast(12)
         } else {
-            layoutParams.y + ovH + (6 * d).toInt()
+            layoutParams.y + ovH + (4 * d).toInt()
         }
-        val targetX = layoutParams.x.coerceIn(12, (screenW - popupW - 12).coerceAtLeast(12))
+        val targetX = layoutParams.x.coerceIn(8, (screenW - popupW - 8).coerceAtLeast(8))
 
         val params = WindowManager.LayoutParams(
             popupW,
@@ -857,97 +871,77 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, (6 * d).toInt())
+            setPadding(0, 0, 0, (4 * d).toInt())
         }
         val titleTv = TextView(this).apply {
-            text = "👥 المتصلون بالقناة (${peersList.size + 1})"
+            text = "👥 القناة (${peersList.size + 1})"
             setTextColor(accentColor)
-            textSize = 12f
+            textSize = 11f
             setTypeface(null, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val closeTv = TextView(this).apply {
             text = "✕"
-            textSize = 12f
+            textSize = 13f
+            isClickable = true
             setTextColor(Color.parseColor("#FF5252"))
-            setPadding((6 * d).toInt(), 0, 0, 0)
+            setPadding((8 * d).toInt(), 0, (2 * d).toInt(), 0)
             setOnClickListener { dismissPeersPopup() }
         }
         headerRow.addView(titleTv)
         headerRow.addView(closeTv)
         card.addView(headerRow)
 
-        val selfTv = TextView(this).apply {
-            text = "🟢 $currentNickname (أنت)"
-            setTextColor(Color.parseColor("#CFD8DC"))
-            textSize = 11.5f
-            setPadding(0, (2 * d).toInt(), 0, (6 * d).toInt())
-        }
-        card.addView(selfTv)
-
         if (peersList.isEmpty()) {
             val emptyTv = TextView(this).apply {
-                text = "لا يوجد متصلون آخرون حالياً"
-                setTextColor(Color.parseColor("#78909C"))
+                text = "لا يوجد متصلون آخرون"
+                setTextColor(Color.parseColor("#90A4AE"))
                 textSize = 10.5f
-                setPadding(0, (2 * d).toInt(), 0, (6 * d).toInt())
+                setPadding(0, (2 * d).toInt(), 0, (4 * d).toInt())
             }
             card.addView(emptyTv)
         } else {
             val tint = ColorStateList.valueOf(accentColor)
+            val listScroll = android.widget.ScrollView(this).apply {
+                isVerticalScrollBarEnabled = true
+            }
+            val listCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
             for (peer in peersList) {
-                val peerBox = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding((6 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
+                val peerRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((5 * d).toInt(), (3 * d).toInt(), (5 * d).toInt(), (3 * d).toInt())
                     background = GradientDrawable().apply {
-                        cornerRadius = 10f * d
-                        setColor(Color.parseColor("#1D232E"))
+                        cornerRadius = 8f * d
+                        setColor(Color.parseColor("#881B222D"))
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = (5 * d).toInt() }
+                    ).apply { bottomMargin = (3 * d).toInt() }
                 }
 
-                val topRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
                 val nameTv = TextView(this).apply {
-                    val dot = if (peer.isTalking) "🟢 " else "⚪ "
-                    text = "$dot${peer.name}"
+                    val dot = if (peer.isTalking) "🟢" else "⚪"
+                    text = "$dot ${peer.name}"
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                     setTextColor(if (peer.isMuted) Color.parseColor("#757575") else Color.WHITE)
-                    textSize = 11.5f
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    textSize = 10.5f
+                    layoutParams = LinearLayout.LayoutParams((72 * d).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
                 }
-                val volPctTv = TextView(this).apply {
-                    text = "${(peer.volume * 100).toInt()}%"
-                    setTextColor(Color.parseColor("#90A4AE"))
-                    textSize = 10f
-                    setPadding((4 * d).toInt(), 0, (6 * d).toInt(), 0)
-                }
-                val muteBtn = TextView(this).apply {
-                    text = if (peer.isMuted) "🔇" else "🔊"
-                    textSize = 14f
-                    setPadding((4 * d).toInt(), 0, (2 * d).toInt(), 0)
-                    setOnClickListener {
-                        refreshPeersTimeout()
-                        voiceEngine.setPeerMuted(peer.peerId, !peer.isMuted)
-                        populatePeersCard(card)
-                    }
-                }
-                topRow.addView(nameTv)
-                topRow.addView(volPctTv)
-                topRow.addView(muteBtn)
 
                 val volSeek = SeekBar(this).apply {
                     max = 200
                     progress = (peer.volume * 100).toInt().coerceIn(0, 200)
                     progressTintList = tint
                     thumbTintList = tint
+                    setPadding((4 * d).toInt(), 0, (4 * d).toInt(), 0)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                         override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                            volPctTv.text = "$p%"
                             if (fromUser) {
                                 refreshPeersTimeout()
                                 voiceEngine.setPeerVolume(peer.peerId, p / 100f)
@@ -960,10 +954,26 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     })
                 }
 
-                peerBox.addView(topRow)
-                peerBox.addView(volSeek)
-                card.addView(peerBox)
+                val muteBtn = TextView(this).apply {
+                    text = if (peer.isMuted) "🔇" else "🔊"
+                    textSize = 12.5f
+                    setPadding((3 * d).toInt(), 0, (2 * d).toInt(), 0)
+                    setOnClickListener {
+                        refreshPeersTimeout()
+                        voiceEngine.setPeerMuted(peer.peerId, !peer.isMuted)
+                        populatePeersCard(card)
+                    }
+                }
+
+                peerRow.addView(nameTv)
+                peerRow.addView(volSeek)
+                peerRow.addView(muteBtn)
+                listCol.addView(peerRow)
             }
+            listScroll.addView(listCol)
+            val maxListH = (132 * d).toInt()
+            val estListH = (peersList.size * 34 * d).toInt().coerceAtMost(maxListH)
+            card.addView(listScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, estListH))
         }
 
         val actionsRow = LinearLayout(this).apply {
@@ -1052,15 +1062,15 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         val d = resources.displayMetrics.density
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
-        val popupW = (264 * d).toInt().coerceAtMost((screenW - 24 * d).toInt().coerceAtLeast(180))
+        val popupW = (218 * d).toInt().coerceAtMost((screenW - 20 * d).toInt().coerceAtLeast(170))
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((10 * d).toInt(), (9 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
+            setPadding((7 * d).toInt(), (6 * d).toInt(), (7 * d).toInt(), (7 * d).toInt())
             background = GradientDrawable().apply {
-                cornerRadius = 18f * d
-                setColor(Color.parseColor("#EB151A23"))
-                setStroke((1.5f * d).toInt(), accentColor)
+                cornerRadius = 14f * d
+                setColor(Color.parseColor("#C910141C"))
+                setStroke((1f * d).toInt(), accentColor)
             }
             setOnTouchListener { _, ev ->
                 if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
@@ -1075,21 +1085,21 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((2 * d).toInt(), 0, (2 * d).toInt(), (7 * d).toInt())
+            setPadding((2 * d).toInt(), 0, (2 * d).toInt(), (4 * d).toInt())
         }
         val titleTv = TextView(this).apply {
-            text = "⚡ تنبيهات سريعة (${alerts.size})"
+            text = "⚡ تنبيه سريع"
             setTextColor(accentColor)
-            textSize = 12f
+            textSize = 10.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val closeTv = TextView(this).apply {
             text = "✕"
-            textSize = 14f
+            textSize = 13f
             isClickable = true
             setTextColor(Color.parseColor("#FF5252"))
-            setPadding((8 * d).toInt(), (2 * d).toInt(), (4 * d).toInt(), (2 * d).toInt())
+            setPadding((8 * d).toInt(), 0, (2 * d).toInt(), 0)
             setOnClickListener { dismissRadialMenu() }
         }
         header.addView(titleTv)
@@ -1097,6 +1107,12 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         card.addView(header)
 
         val rows = alerts.chunked(2)
+        val gridScroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+        }
+        val gridCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         for ((rowIdx, pair) in rows.withIndex()) {
             val rowLayout = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1104,7 +1120,7 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (rowIdx < rows.lastIndex) bottomMargin = (6 * d).toInt()
+                    if (rowIdx < rows.lastIndex) bottomMargin = (4 * d).toInt()
                 }
             }
             for ((colIdx, ping) in pair.withIndex()) {
@@ -1115,24 +1131,24 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                 }
                 val pill = TextView(this).apply {
                     text = "${ping.emoji} ${ping.label}"
-                    textSize = 11.5f
+                    textSize = 10.5f
                     setTextColor(Color.WHITE)
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER_VERTICAL
                     isClickable = true
-                    setPadding((8 * d).toInt(), (7 * d).toInt(), (8 * d).toInt(), (7 * d).toInt())
+                    setPadding((6 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
                     background = GradientDrawable().apply {
-                        cornerRadius = 12f * d
-                        setColor(Color.parseColor("#1D232E"))
-                        setStroke((1.3f * d).toInt(), borderClr)
+                        cornerRadius = 9f * d
+                        setColor(Color.parseColor("#881B222D"))
+                        setStroke((1f * d).toInt(), borderClr)
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         0,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         1f
                     ).apply {
-                        if (colIdx == 0) marginEnd = (6 * d).toInt()
+                        if (colIdx == 0) marginEnd = (4 * d).toInt()
                     }
                     setOnClickListener {
                         dismissRadialMenu()
@@ -1147,18 +1163,22 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
                     LinearLayout.LayoutParams(0, 1, 1f)
                 )
             }
-            card.addView(rowLayout)
+            gridCol.addView(rowLayout)
         }
+        gridScroll.addView(gridCol)
+        val maxGridH = (118 * d).toInt()
+        val estGridH = (rows.size * 32 * d).toInt().coerceAtMost(maxGridH)
+        card.addView(gridScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, estGridH))
 
-        val ovH = overlayView?.height ?: (110 * d).toInt()
-        val estH = ((46 + rows.size * 42) * d).toInt()
-        val showAbove = layoutParams.y + ovH + estH + (14 * d) > screenH
+        val ovH = overlayView?.height ?: (100 * d).toInt()
+        val estH = estGridH + (34 * d).toInt()
+        val showAbove = layoutParams.y + ovH + estH + (10 * d) > screenH
         val targetY = if (showAbove) {
-            (layoutParams.y - estH - (6 * d).toInt()).coerceAtLeast(16)
+            (layoutParams.y - estH - (4 * d).toInt()).coerceAtLeast(12)
         } else {
-            layoutParams.y + ovH + (6 * d).toInt()
+            layoutParams.y + ovH + (4 * d).toInt()
         }
-        val targetX = layoutParams.x.coerceIn(12, (screenW - popupW - 12).coerceAtLeast(12))
+        val targetX = layoutParams.x.coerceIn(8, (screenW - popupW - 8).coerceAtLeast(8))
 
         val params = WindowManager.LayoutParams(
             popupW,
@@ -1300,10 +1320,22 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
 
     override fun onConnectionState(connected: Boolean, peerCount: Int, statusText: String) {
         if (isDestroying) return
+        val wasConnected = isConnected
         isConnected = connected
         connectedPeers = peerCount
         lastConnected = connected
         lastStatusText = statusText
+        if (connected && !wasConnected && currentRoomCode.isNotEmpty()) {
+            statsClient.reportRoomJoined(currentRoomCode, currentNickname)
+            if (!statsHeartbeatActive) {
+                statsHeartbeatActive = true
+                mainHandler.postDelayed(statsHeartbeatRunnable, 90_000L)
+            }
+        } else if (!connected && wasConnected) {
+            statsHeartbeatActive = false
+            mainHandler.removeCallbacks(statsHeartbeatRunnable)
+            statsClient.reportRoomLeft()
+        }
         sendBroadcast(Intent(ACTION_STATE_CHANGED).apply {
             setPackage(packageName)
             putExtra(EXTRA_CONNECTED, connected)
@@ -1432,6 +1464,10 @@ class WalkieOverlayService : Service(), VoiceEngine.Listener {
         removeOverlayViewSafely(overlayView)
         overlayView = null
 
+        statsHeartbeatActive = false
+        mainHandler.removeCallbacks(statsHeartbeatRunnable)
+        statsClient.reportRoomLeft()
+        statsClient.release()
         voiceEngine.release()
         soundEngine.release()
 

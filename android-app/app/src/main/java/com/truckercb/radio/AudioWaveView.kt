@@ -26,9 +26,10 @@ class AudioWaveView @JvmOverloads constructor(
     private var waveColor = Color.parseColor("#FF9800")
 
     fun setWaveState(level: Float, color: Int) {
-        targetLevel = level.coerceIn(0f, 1f)
+        val clean = if (level < 0.035f) 0f else level.coerceIn(0f, 1f)
+        targetLevel = clean
         waveColor = color
-        if (targetLevel > 0.02f || smoothLevel > 0.02f) {
+        if (targetLevel > 0.035f || smoothLevel > 0.025f) {
             postInvalidateOnAnimation()
         }
     }
@@ -36,7 +37,7 @@ class AudioWaveView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         smoothLevel += (targetLevel - smoothLevel) * 0.35f
-        if (smoothLevel < 0.015f && targetLevel < 0.015f) {
+        if (smoothLevel < 0.025f && targetLevel < 0.035f) {
             smoothLevel = 0f
             return
         }

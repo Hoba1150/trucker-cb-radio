@@ -31,11 +31,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var cardCustomSounds: LinearLayout
     private lateinit var cardCustomAlerts: LinearLayout
     private lateinit var cardBatteryGuard: LinearLayout
-    private lateinit var cardNetworkConfig: LinearLayout
     private lateinit var btnBatteryGuard: Button
     private lateinit var tvBatteryStatus: TextView
-    private lateinit var btnNetworkConfig: Button
-    private lateinit var tvNetworkStatus: TextView
     private lateinit var tvSettingsTitle: TextView
     private lateinit var btnBack: Button
 
@@ -78,11 +75,8 @@ class SettingsActivity : AppCompatActivity() {
         cardCustomSounds = findViewById(R.id.cardCustomSounds)
         cardCustomAlerts = findViewById(R.id.cardCustomAlerts)
         cardBatteryGuard = findViewById(R.id.cardBatteryGuard)
-        cardNetworkConfig = findViewById(R.id.cardNetworkConfig)
         btnBatteryGuard = findViewById(R.id.btnBatteryGuard)
         tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
-        btnNetworkConfig = findViewById(R.id.btnNetworkConfig)
-        tvNetworkStatus = findViewById(R.id.tvNetworkStatus)
         tvSettingsTitle = findViewById(R.id.tvSettingsTitle)
         btnBack = findViewById(R.id.btnBackSettings)
 
@@ -104,10 +98,6 @@ class SettingsActivity : AppCompatActivity() {
         btnBatteryGuard.setOnClickListener {
             openBatteryOptimizationPrompt()
         }
-        btnNetworkConfig.setOnClickListener {
-            showNetworkConfigDialog()
-        }
-        refreshNetworkStatusText()
     }
 
     override fun onResume() {
@@ -198,7 +188,7 @@ class SettingsActivity : AppCompatActivity() {
         val d = resources.displayMetrics.density
         window.statusBarColor = bgColor
         settingsScroll.setBackgroundColor(bgColor)
-        for (card in listOf(cardTheme, cardCustomSounds, cardCustomAlerts, cardBatteryGuard, cardNetworkConfig)) {
+        for (card in listOf(cardTheme, cardCustomSounds, cardCustomAlerts, cardBatteryGuard)) {
             card.background = GradientDrawable().apply {
                 cornerRadius = 18f * d
                 setColor(surfaceColor)
@@ -207,105 +197,6 @@ class SettingsActivity : AppCompatActivity() {
         }
         btnBack.backgroundTintList = ColorStateList.valueOf(surfaceColor)
         tvSettingsTitle.setTextColor(accentColor)
-    }
-
-    private fun refreshNetworkStatusText() {
-        val customWs = prefs.getString("custom_signaling_url", "").orEmpty().trim()
-        val remoteWs = prefs.getString("remote_signaling_url", "").orEmpty().trim()
-        val customTurn = prefs.getString("custom_turn_json", "").orEmpty().trim()
-        val remoteTurn = prefs.getString("remote_ice_servers_json", "").orEmpty().trim()
-
-        val wsDesc = when {
-            customWs.isNotEmpty() -> "خادم مخصص: $customWs"
-            remoteWs.isNotEmpty() -> "خادم تلقائي: $remoteWs"
-            else -> "HiveMQ التلقائي (أو الخادم الخاص عند تفعيله)"
-        }
-        val turnDesc = when {
-            customTurn.isNotEmpty() -> "TURN مخصص مفعّل"
-            remoteTurn.isNotEmpty() -> "TURN سحابي مفعّل"
-            else -> "STUN متعدد + تتابع احتياطي"
-        }
-        tvNetworkStatus.text = "الإشارة: $wsDesc\nالشبكة: $turnDesc"
-    }
-
-    private fun showNetworkConfigDialog() {
-        val d = resources.displayMetrics.density
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (6 * d).toInt())
-        }
-
-        val wsInput = EditText(this).apply {
-            hint = "رابط السيرفر الخاص (مثال: wss://mic.example.com)"
-            setText(prefs.getString("custom_signaling_url", ""))
-            setSingleLine(true)
-        }
-        val turnUrlInput = EditText(this).apply {
-            hint = "رابط TURN اختياري (مثال: turn:host:3478?transport=udp)"
-            setSingleLine(true)
-        }
-        val turnUserInput = EditText(this).apply {
-            hint = "اسم مستخدم TURN (اختياري)"
-            setSingleLine(true)
-        }
-        val turnPassInput = EditText(this).apply {
-            hint = "كلمة مرور TURN (اختياري)"
-            setSingleLine(true)
-        }
-
-        val existingTurn = prefs.getString("custom_turn_json", "").orEmpty()
-        if (existingTurn.isNotBlank()) {
-            try {
-                val arr = org.json.JSONArray(existingTurn)
-                val first = arr.optJSONObject(0)
-                if (first != null) {
-                    turnUrlInput.setText(first.optString("urls", ""))
-                    turnUserInput.setText(first.optString("username", ""))
-                    turnPassInput.setText(first.optString("credential", ""))
-                }
-            } catch (_: Throwable) {
-            }
-        }
-
-        box.addView(wsInput)
-        box.addView(turnUrlInput)
-        box.addView(turnUserInput)
-        box.addView(turnPassInput)
-
-        AlertDialog.Builder(this)
-            .setTitle("🌐 إعدادات الخادم الخاص و TURN")
-            .setView(box)
-            .setPositiveButton("حفظ") { _, _ ->
-                val wsUrl = wsInput.text.toString().trim()
-                val tUrl = turnUrlInput.text.toString().trim()
-                val tUser = turnUserInput.text.toString().trim()
-                val tPass = turnPassInput.text.toString().trim()
-
-                val editor = prefs.edit().putString("custom_signaling_url", wsUrl)
-                if (tUrl.isNotEmpty()) {
-                    val obj = org.json.JSONObject().apply {
-                        put("urls", tUrl)
-                        if (tUser.isNotEmpty()) put("username", tUser)
-                        if (tPass.isNotEmpty()) put("credential", tPass)
-                    }
-                    editor.putString("custom_turn_json", org.json.JSONArray().put(obj).toString())
-                } else {
-                    editor.remove("custom_turn_json")
-                }
-                editor.apply()
-                refreshNetworkStatusText()
-                Toast.makeText(this, "✅ تم حفظ إعدادات الشبكة (تُطبق عند الاتصال التالي)", Toast.LENGTH_SHORT).show()
-            }
-            .setNeutralButton("مسح المخصص") { _, _ ->
-                prefs.edit()
-                    .remove("custom_signaling_url")
-                    .remove("custom_turn_json")
-                    .apply()
-                refreshNetworkStatusText()
-                Toast.makeText(this, "تمت العودة للوضع التلقائي", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
     }
 
     private fun pushLiveTheme() {
