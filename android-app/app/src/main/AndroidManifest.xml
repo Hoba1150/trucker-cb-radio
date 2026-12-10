@@ -49,6 +49,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
+                    android:host="micgameapp.vercel.app"
+                    android:scheme="https" />
+                <data
+                    android:host="micgameapp.vercel.app"
+                    android:scheme="http" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
                     android:host="hoba1150.github.io"
                     android:pathPrefix="/trucker-cb-radio"
                     android:scheme="https" />
@@ -66,6 +77,11 @@
 
         <activity
             android:name=".UpdateActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".InfoPageActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
 

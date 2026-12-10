@@ -1,7 +1,6 @@
 package com.truckercb.radio
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -15,10 +14,12 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 
@@ -26,7 +27,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences(AppConfigStore.PREFS_NAME, MODE_PRIVATE) }
 
+    private lateinit var settingsRoot: FrameLayout
     private lateinit var settingsScroll: ScrollView
+    private lateinit var settingsSubScroll: ScrollView
+    private lateinit var settingsSubContainer: LinearLayout
     private lateinit var cardTheme: LinearLayout
     private lateinit var cardCustomSounds: LinearLayout
     private lateinit var cardCustomAlerts: LinearLayout
@@ -41,7 +45,8 @@ class SettingsActivity : AppCompatActivity() {
     private var surfaceColor = Color.parseColor("#1A1F28")
 
     private var pendingSoundSlot: AppConfigStore.SoundSlot? = null
-    private var soundsDialogRef: AlertDialog? = null
+    private var previewEngine: RadioSoundEngine? = null
+    private var subPageBackAction: (() -> Unit)? = null
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -53,15 +58,14 @@ class SettingsActivity : AppCompatActivity() {
             is AppConfigStore.ImportResult.Success -> {
                 Toast.makeText(this, "✅ تم حفظ ${slot.title}: ${res.displayName}", Toast.LENGTH_SHORT).show()
                 notifyOverlayReloadConfig()
-                soundsDialogRef?.dismiss()
-                showCustomSoundsDialog()
+                showCustomSoundsPage()
             }
             is AppConfigStore.ImportResult.Error -> {
-                AlertDialog.Builder(this)
-                    .setTitle("⚠️ ملف غير مطابق للشروط")
-                    .setMessage(res.message)
-                    .setPositiveButton("حسناً", null)
-                    .show()
+                showInlineNoticePage(
+                    title = "⚠️ ملف غير مطابق للشروط",
+                    message = res.message,
+                    onClose = { showCustomSoundsPage() }
+                )
             }
         }
     }
@@ -70,7 +74,10 @@ class SettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
 
+        settingsRoot = findViewById(R.id.settingsRoot)
         settingsScroll = findViewById(R.id.settingsScroll)
+        settingsSubScroll = findViewById(R.id.settingsSubScroll)
+        settingsSubContainer = findViewById(R.id.settingsSubContainer)
         cardTheme = findViewById(R.id.cardTheme)
         cardCustomSounds = findViewById(R.id.cardCustomSounds)
         cardCustomAlerts = findViewById(R.id.cardCustomAlerts)
@@ -82,6 +89,18 @@ class SettingsActivity : AppCompatActivity() {
 
         btnBack.setOnClickListener { finish() }
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val action = subPageBackAction
+                if (action != null && settingsSubScroll.visibility == View.VISIBLE) {
+                    action()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
         accentColor = prefs.getInt("accent_color", Color.parseColor("#FF9800"))
         bgColor = prefs.getInt("bg_color", Color.parseColor("#0E1117"))
         surfaceColor = prefs.getInt("surface_color", Color.parseColor("#1A1F28"))
@@ -90,10 +109,10 @@ class SettingsActivity : AppCompatActivity() {
         setupThemePickers()
 
         findViewById<Button>(R.id.btnOpenCustomSounds).setOnClickListener {
-            showCustomSoundsDialog()
+            showCustomSoundsPage()
         }
         findViewById<Button>(R.id.btnOpenCustomAlerts).setOnClickListener {
-            showCustomAlertsDialog()
+            showCustomAlertsPage()
         }
         btnBatteryGuard.setOnClickListener {
             openBatteryOptimizationPrompt()
@@ -214,98 +233,219 @@ class SettingsActivity : AppCompatActivity() {
         })
     }
 
-    private fun showCustomSoundsDialog() {
+    override fun onDestroy() {
+        previewEngine?.release()
+        previewEngine = null
+        super.onDestroy()
+    }
+
+    private fun closeSubPage() {
+        previewEngine?.release()
+        previewEngine = null
+        subPageBackAction = null
+        settingsSubScroll.visibility = View.GONE
+        settingsScroll.visibility = View.VISIBLE
+    }
+
+    private fun openSubPage(
+        title: String,
+        onBack: () -> Unit = { closeSubPage() },
+        build: (LinearLayout) -> Unit
+    ) {
         val d = resources.displayMetrics.density
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
-        }
-        val rulesTv = TextView(this).apply {
-            text = "📋 شروط التحميل من الهاتف:\n• الصيغ: MP3, WAV, OGG, M4A, AAC\n• الحجم: 2MB كحد أقصى\n• المدة: حتى 5 ثوانٍ للنغمات (و15 ثانية للتشويش)"
-            setTextColor(Color.parseColor("#80CBC4"))
-            textSize = 11.5f
-            setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = 12f * d
-                setColor(Color.parseColor("#18252E"))
-            }
+        subPageBackAction = onBack
+        settingsRoot.setBackgroundColor(bgColor)
+        settingsSubScroll.setBackgroundColor(bgColor)
+        settingsSubContainer.removeAllViews()
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (10 * d).toInt() }
+            ).apply { bottomMargin = (14 * d).toInt() }
         }
-        container.addView(rulesTv)
+        val backBtn = Button(this).apply {
+            text = "←"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, 0)
+            background = GradientDrawable().apply {
+                cornerRadius = 14f * d
+                setColor(surfaceColor)
+                setStroke((1 * d).toInt(), Color.parseColor("#2A3241"))
+            }
+            layoutParams = LinearLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt())
+            setOnClickListener { onBack() }
+        }
+        val titleTv = TextView(this).apply {
+            text = title
+            setTextColor(accentColor)
+            textSize = 19f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding((12 * d).toInt(), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        header.addView(backBtn)
+        header.addView(titleTv)
+        settingsSubContainer.addView(header)
 
-        val previewEngine = RadioSoundEngine(this)
+        build(settingsSubContainer)
 
-        for (slot in AppConfigStore.SoundSlot.values()) {
+        settingsScroll.visibility = View.GONE
+        settingsSubScroll.visibility = View.VISIBLE
+        settingsSubScroll.scrollTo(0, 0)
+    }
+
+    private fun makePillButton(
+        label: String,
+        fillHex: String,
+        textColorHex: String = "#FFFFFF",
+        strokeColor: Int? = null,
+        onClick: () -> Unit
+    ): Button {
+        val d = resources.displayMetrics.density
+        return Button(this).apply {
+            text = label
+            textSize = 12.5f
+            isAllCaps = false
+            setTextColor(Color.parseColor(textColorHex))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = 14f * d
+                setColor(Color.parseColor(fillHex))
+                if (strokeColor != null) setStroke((1 * d).toInt(), strokeColor)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun showInlineNoticePage(
+        title: String,
+        message: String,
+        onClose: () -> Unit
+    ) {
+        val d = resources.displayMetrics.density
+        openSubPage(title, onBack = onClose) { container ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+                setPadding((16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
                 background = GradientDrawable().apply {
-                    cornerRadius = 12f * d
-                    setColor(Color.parseColor("#1E2430"))
+                    cornerRadius = 16f * d
+                    setColor(surfaceColor)
+                    setStroke((1 * d).toInt(), Color.parseColor("#FF7043"))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = (8 * d).toInt() }
+                ).apply { bottomMargin = (14 * d).toInt() }
             }
-
-            val titleTv = TextView(this).apply {
-                text = slot.title
-                setTextColor(Color.WHITE)
+            val msgTv = TextView(this).apply {
+                text = message
+                setTextColor(Color.parseColor("#ECEFF1"))
                 textSize = 14f
-                setTypeface(null, android.graphics.Typeface.BOLD)
+                setLineSpacing(4f * d, 1.15f)
             }
-            val currentLabel = TextView(this).apply {
-                text = AppConfigStore.getCustomSoundLabel(this@SettingsActivity, slot)
-                setTextColor(Color.parseColor("#FFCC80"))
-                textSize = 11.5f
-                setPadding(0, (2 * d).toInt(), 0, (6 * d).toInt())
-            }
+            card.addView(msgTv)
+            container.addView(card)
 
-            val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val builtInBtn = Button(this).apply {
-                text = "🎼 أصواتنا"
-                textSize = 11f
-                setOnClickListener {
-                    showBuiltInPresetsDialog(slot, previewEngine) {
-                        currentLabel.text = AppConfigStore.getCustomSoundLabel(this@SettingsActivity, slot)
-                    }
-                }
+            val okBtn = makePillButton("حسناً — رجوع", "#263238", "#00E5FF", Color.parseColor("#00E5FF")) {
+                onClose()
             }
-            val pickBtn = Button(this).apply {
-                text = "📂 الهاتف"
-                textSize = 11f
-                setOnClickListener {
+            container.addView(
+                okBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (48 * d).toInt())
+            )
+        }
+    }
+
+    private fun showCustomSoundsPage() {
+        val d = resources.displayMetrics.density
+        if (previewEngine == null) {
+            previewEngine = RadioSoundEngine(this)
+        }
+        val engine = previewEngine!!
+
+        openSubPage("🎵 تخصيص أصوات التطبيق", onBack = { closeSubPage() }) { container ->
+            val rulesTv = TextView(this).apply {
+                text = "📋 شروط التحميل من الهاتف:\n• الصيغ: MP3, WAV, OGG, M4A, AAC\n• الحجم: 2MB كحد أقصى\n• المدة: حتى 5 ثوانٍ للنغمات (و15 ثانية للتشويش)"
+                setTextColor(Color.parseColor("#80CBC4"))
+                textSize = 12f
+                setLineSpacing(3f * d, 1.1f)
+                setPadding((14 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 14f * d
+                    setColor(Color.parseColor("#14222B"))
+                    setStroke((1 * d).toInt(), Color.parseColor("#1E3A47"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (12 * d).toInt() }
+            }
+            container.addView(rulesTv)
+
+            for (slot in AppConfigStore.SoundSlot.values()) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding((14 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = 16f * d
+                        setColor(surfaceColor)
+                        setStroke((1 * d).toInt(), Color.parseColor("#262D3B"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (10 * d).toInt() }
+                }
+
+                val titleTv = TextView(this).apply {
+                    text = slot.title
+                    setTextColor(Color.WHITE)
+                    textSize = 14.5f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                }
+                val currentLabel = TextView(this).apply {
+                    text = AppConfigStore.getCustomSoundLabel(this@SettingsActivity, slot)
+                    setTextColor(Color.parseColor("#FFCC80"))
+                    textSize = 12f
+                    setPadding(0, (4 * d).toInt(), 0, (10 * d).toInt())
+                }
+
+                val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val builtInBtn = makePillButton("🎼 أصواتنا", "#222936", "#FFFFFF") {
+                    showBuiltInPresetsPage(slot, engine)
+                }
+                val pickBtn = makePillButton("📂 الهاتف", "#222936", "#00E5FF") {
                     pendingSoundSlot = slot
                     pickAudioLauncher.launch(arrayOf("audio/*"))
                 }
-            }
-            val testBtn = Button(this).apply {
-                text = "▶"
-                textSize = 12f
-                setOnClickListener { previewSlot(previewEngine, slot) }
+                val testBtn = makePillButton("▶", "#1B2E25", "#00E676") {
+                    previewSlot(engine, slot)
+                }
+
+                btns.addView(builtInBtn, LinearLayout.LayoutParams(0, (42 * d).toInt(), 1.2f).apply { marginEnd = (6 * d).toInt() })
+                btns.addView(pickBtn, LinearLayout.LayoutParams(0, (42 * d).toInt(), 1.1f).apply { marginEnd = (6 * d).toInt() })
+                btns.addView(testBtn, LinearLayout.LayoutParams(0, (42 * d).toInt(), 0.7f))
+
+                card.addView(titleTv)
+                card.addView(currentLabel)
+                card.addView(btns)
+                container.addView(card)
             }
 
-            btns.addView(builtInBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f))
-            btns.addView(pickBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f))
-            btns.addView(testBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f))
-
-            card.addView(titleTv)
-            card.addView(currentLabel)
-            card.addView(btns)
-            container.addView(card)
+            val doneBtn = makePillButton("✔ تم — حفظ والرجوع", "#182821", "#00E676", Color.parseColor("#00E676")) {
+                closeSubPage()
+            }
+            container.addView(
+                doneBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (48 * d).toInt()).apply {
+                    topMargin = (6 * d).toInt()
+                }
+            )
         }
-
-        val scroll = ScrollView(this).apply { addView(container) }
-        soundsDialogRef = AlertDialog.Builder(this)
-            .setTitle("🎵 تخصيص أصوات التطبيق")
-            .setView(scroll)
-            .setPositiveButton("تم") { _, _ -> previewEngine.release() }
-            .setOnDismissListener { previewEngine.release() }
-            .show()
     }
 
     private fun previewSlot(engine: RadioSoundEngine, slot: AppConfigStore.SoundSlot) {
@@ -315,117 +455,142 @@ class SettingsActivity : AppCompatActivity() {
             AppConfigStore.SoundSlot.ALERT -> engine.playConvoyPing("radar")
             AppConfigStore.SoundSlot.STATIC -> {
                 engine.setStaticActive(true)
-                settingsScroll.postDelayed({ engine.setStaticActive(false) }, 1600L)
+                settingsSubScroll.postDelayed({ engine.setStaticActive(false) }, 1600L)
             }
         }
     }
 
-    private fun showBuiltInPresetsDialog(
+    private fun showBuiltInPresetsPage(
         slot: AppConfigStore.SoundSlot,
-        previewEngine: RadioSoundEngine,
-        onUpdated: () -> Unit
+        engine: RadioSoundEngine
     ) {
-        val selected = AppConfigStore.getSoundPresetIndex(this, slot)
-        AlertDialog.Builder(this)
-            .setTitle("اختر صوتاً مدمجاً: ${slot.title}")
-            .setSingleChoiceItems(slot.presets.toTypedArray(), selected) { _, which ->
-                AppConfigStore.setSoundPresetIndex(this, slot, which)
-                notifyOverlayReloadConfig()
-                previewSlot(previewEngine, slot)
-                onUpdated()
-            }
-            .setPositiveButton("اعتماد", null)
-            .show()
-    }
-
-    private fun showCustomAlertsDialog() {
-        val alerts = AppConfigStore.loadAlerts(this)
         val d = resources.displayMetrics.density
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
-        }
+        var selected = AppConfigStore.getSoundPresetIndex(this, slot)
+        openSubPage("🎼 ${slot.title}", onBack = { showCustomSoundsPage() }) { container ->
+            val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            container.addView(listBox)
 
-        val countTv = TextView(this).apply {
-            text = "عدد التحذيرات الحالية: ${alerts.size} / ${AppConfigStore.MAX_ALERTS}"
-            setTextColor(accentColor)
-            textSize = 13f
-            setPadding(0, 0, 0, (8 * d).toInt())
-        }
-        root.addView(countTv)
+            fun rebuildPresets() {
+                listBox.removeAllViews()
+                for ((idx, presetName) in slot.presets.withIndex()) {
+                    val isSelected = idx == selected
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding((14 * d).toInt(), (13 * d).toInt(), (14 * d).toInt(), (13 * d).toInt())
+                        background = GradientDrawable().apply {
+                            cornerRadius = 14f * d
+                            setColor(if (isSelected) Color.parseColor("#1C2B27") else surfaceColor)
+                            setStroke(
+                                (1.5f * d).toInt(),
+                                if (isSelected) accentColor else Color.parseColor("#262D3B")
+                            )
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (8 * d).toInt() }
+                        setOnClickListener {
+                            selected = idx
+                            AppConfigStore.setSoundPresetIndex(this@SettingsActivity, slot, idx)
+                            notifyOverlayReloadConfig()
+                            previewSlot(engine, slot)
+                            rebuildPresets()
+                        }
+                    }
+                    val tv = TextView(this).apply {
+                        text = if (isSelected) "✅  $presetName" else "🎵  $presetName"
+                        setTextColor(if (isSelected) Color.WHITE else Color.parseColor("#CFD8DC"))
+                        textSize = 14f
+                        if (isSelected) setTypeface(null, android.graphics.Typeface.BOLD)
+                    }
+                    row.addView(tv)
+                    listBox.addView(row)
+                }
+            }
 
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            addView(listBox)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (310 * d).toInt()
+            rebuildPresets()
+
+            val confirmBtn = makePillButton("✔ اعتماد والرجوع", "#182821", "#00E676", Color.parseColor("#00E676")) {
+                showCustomSoundsPage()
+            }
+            container.addView(
+                confirmBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (48 * d).toInt()).apply {
+                    topMargin = (8 * d).toInt()
+                }
             )
         }
-        root.addView(scroll)
+    }
 
-        fun rebuildList() {
-            listBox.removeAllViews()
-            countTv.text = "عدد التحذيرات الحالية: ${alerts.size} / ${AppConfigStore.MAX_ALERTS}"
-            for ((idx, item) in alerts.withIndex()) {
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
-                    background = GradientDrawable().apply {
-                        cornerRadius = 12f * d
-                        setColor(Color.parseColor("#1E2430"))
-                        setStroke((1 * d).toInt(), Color.parseColor(item.colorHex))
+    private fun showCustomAlertsPage() {
+        val alerts = AppConfigStore.loadAlerts(this)
+        val d = resources.displayMetrics.density
+
+        openSubPage("⚡ تخصيص التحذيرات السريعة", onBack = { closeSubPage() }) { container ->
+            val countTv = TextView(this).apply {
+                text = "عدد التحذيرات الحالية: ${alerts.size} / ${AppConfigStore.MAX_ALERTS}"
+                setTextColor(accentColor)
+                textSize = 13.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, 0, 0, (10 * d).toInt())
+            }
+            container.addView(countTv)
+
+            val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            container.addView(listBox)
+
+            fun rebuildList() {
+                listBox.removeAllViews()
+                countTv.text = "عدد التحذيرات الحالية: ${alerts.size} / ${AppConfigStore.MAX_ALERTS}"
+                for ((idx, item) in alerts.withIndex()) {
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+                        background = GradientDrawable().apply {
+                            cornerRadius = 14f * d
+                            setColor(surfaceColor)
+                            setStroke((1.5f * d).toInt(), Color.parseColor(item.colorHex))
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (8 * d).toInt() }
                     }
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = (6 * d).toInt() }
-                }
-                val labelTv = TextView(this).apply {
-                    text = "${item.emoji}  ${item.label}"
-                    setTextColor(Color.WHITE)
-                    textSize = 13f
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                val editBtn = Button(this).apply {
-                    text = "✏"
-                    textSize = 12f
-                    setOnClickListener {
-                        showEditAlertItemDialog(item) { updated ->
+                    val labelTv = TextView(this).apply {
+                        text = "${item.emoji}  ${item.label}"
+                        setTextColor(Color.WHITE)
+                        textSize = 14f
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    val editBtn = makePillButton("✏", "#232B38", "#00E5FF") {
+                        showEditAlertItemPage(item) { updated ->
                             alerts[idx] = updated
                             AppConfigStore.saveAlerts(this@SettingsActivity, alerts)
                             notifyOverlayReloadConfig()
-                            rebuildList()
+                            showCustomAlertsPage()
                         }
                     }
-                }
-                val delBtn = Button(this).apply {
-                    text = "🗑"
-                    textSize = 12f
-                    isEnabled = alerts.size > 1
-                    setOnClickListener {
+                    val delBtn = makePillButton("🗑", "#2D1E24", "#FF6E6E") {
                         if (alerts.size > 1) {
                             alerts.removeAt(idx)
                             AppConfigStore.saveAlerts(this@SettingsActivity, alerts)
                             notifyOverlayReloadConfig()
                             rebuildList()
                         }
-                    }
+                    }.apply { isEnabled = alerts.size > 1 }
+
+                    row.addView(labelTv)
+                    row.addView(editBtn, LinearLayout.LayoutParams((44 * d).toInt(), (38 * d).toInt()).apply { marginEnd = (6 * d).toInt() })
+                    row.addView(delBtn, LinearLayout.LayoutParams((44 * d).toInt(), (38 * d).toInt()))
+                    listBox.addView(row)
                 }
-                row.addView(labelTv)
-                row.addView(editBtn, LinearLayout.LayoutParams((44 * d).toInt(), (38 * d).toInt()))
-                row.addView(delBtn, LinearLayout.LayoutParams((44 * d).toInt(), (38 * d).toInt()))
-                listBox.addView(row)
             }
-        }
 
-        rebuildList()
+            rebuildList()
 
-        AlertDialog.Builder(this)
-            .setTitle("⚡ تخصيص التحذيرات السريعة")
-            .setView(root)
-            .setPositiveButton("➕ إضافة تحذير") { _, _ ->
+            val addBtn = makePillButton("➕ إضافة تحذير جديد", "#1B2E25", "#00E676", Color.parseColor("#00E676")) {
                 if (alerts.size >= AppConfigStore.MAX_ALERTS) {
                     Toast.makeText(this, "الحد الأقصى 10 تحذيرات فقط", Toast.LENGTH_SHORT).show()
                 } else {
@@ -435,89 +600,140 @@ class SettingsActivity : AppCompatActivity() {
                         emoji = "🔔",
                         colorHex = AppConfigStore.ALERT_COLORS[alerts.size % AppConfigStore.ALERT_COLORS.size]
                     )
-                    showEditAlertItemDialog(blank) { created ->
+                    showEditAlertItemPage(blank) { created ->
                         alerts.add(created)
                         AppConfigStore.saveAlerts(this, alerts)
                         notifyOverlayReloadConfig()
-                        showCustomAlertsDialog()
+                        showCustomAlertsPage()
                     }
                 }
             }
-            .setNeutralButton("↺ الافتراضي") { _, _ ->
+            container.addView(
+                addBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (46 * d).toInt()).apply {
+                    topMargin = (8 * d).toInt()
+                    bottomMargin = (8 * d).toInt()
+                }
+            )
+
+            val actionsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val resetBtn = makePillButton("↺ استعادة الافتراضي", "#232A36", "#FFAB40") {
                 AppConfigStore.resetAlerts(this)
                 notifyOverlayReloadConfig()
                 Toast.makeText(this, "تمت استعادة التحذيرات الافتراضية", Toast.LENGTH_SHORT).show()
+                showCustomAlertsPage()
             }
-            .setNegativeButton("تم", null)
-            .show()
+            val doneBtn = makePillButton("✔ تم", "#232A36", "#FFFFFF") {
+                closeSubPage()
+            }
+            actionsRow.addView(resetBtn, LinearLayout.LayoutParams(0, (44 * d).toInt(), 1.3f).apply { marginEnd = (8 * d).toInt() })
+            actionsRow.addView(doneBtn, LinearLayout.LayoutParams(0, (44 * d).toInt(), 0.7f))
+            container.addView(actionsRow)
+        }
     }
 
-    private fun showEditAlertItemDialog(
+    private fun showEditAlertItemPage(
         initial: AppConfigStore.AlertItem,
         onSave: (AppConfigStore.AlertItem) -> Unit
     ) {
         val d = resources.displayMetrics.density
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((18 * d).toInt(), (12 * d).toInt(), (18 * d).toInt(), (8 * d).toInt())
-        }
-        val etEmoji = EditText(this).apply {
-            hint = "الإيموجي (مثال: ⚔️)"
-            setText(initial.emoji)
-            textSize = 18f
-        }
-        val etLabel = EditText(this).apply {
-            hint = "نص التحذير (مثال: عدو قريب!)"
-            setText(initial.label)
-            textSize = 14f
-        }
-        var chosenColor = initial.colorHex
-        val colorRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, (10 * d).toInt(), 0, (4 * d).toInt())
-        }
-        val swatchViews = mutableListOf<View>()
-        for (hex in AppConfigStore.ALERT_COLORS) {
-            val v = View(this).apply {
-                val sz = (30 * d).toInt()
-                layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
-                    marginStart = (5 * d).toInt()
-                    marginEnd = (5 * d).toInt()
-                }
+        openSubPage("✏ تعديل التحذير", onBack = { showCustomAlertsPage() }) { container ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor(hex))
-                    setStroke((2 * d).toInt(), if (hex == chosenColor) Color.WHITE else Color.TRANSPARENT)
+                    cornerRadius = 16f * d
+                    setColor(surfaceColor)
+                    setStroke((1 * d).toInt(), Color.parseColor("#2A3241"))
                 }
-                setOnClickListener {
-                    chosenColor = hex
-                    for ((i, sv) in swatchViews.withIndex()) {
-                        val h = AppConfigStore.ALERT_COLORS[i]
-                        (sv.background as? GradientDrawable)?.setStroke(
-                            (2 * d).toInt(),
-                            if (h == chosenColor) Color.WHITE else Color.TRANSPARENT
-                        )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (14 * d).toInt() }
+            }
+
+            fun makeInput(hintText: String, initialValue: String, textSp: Float): EditText {
+                return EditText(this).apply {
+                    hint = hintText
+                    setText(initialValue)
+                    textSize = textSp
+                    setTextColor(Color.WHITE)
+                    setHintTextColor(Color.parseColor("#78909C"))
+                    setPadding((14 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = 12f * d
+                        setColor(Color.parseColor("#11161E"))
+                        setStroke((1 * d).toInt(), Color.parseColor("#263238"))
                     }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (10 * d).toInt() }
                 }
             }
-            swatchViews.add(v)
-            colorRow.addView(v)
-        }
 
-        box.addView(etEmoji)
-        box.addView(etLabel)
-        box.addView(colorRow)
+            val etEmoji = makeInput("الإيموجي (مثال: ⚔️)", initial.emoji, 20f)
+            val etLabel = makeInput("نص التحذير (مثال: عدو قريب!)", initial.label, 15f)
 
-        AlertDialog.Builder(this)
-            .setTitle("تعديل التحذير")
-            .setView(box)
-            .setPositiveButton("حفظ") { _, _ ->
+            val colorTitle = TextView(this).apply {
+                text = "اختر لون الإطار:"
+                setTextColor(Color.parseColor("#B0BEC5"))
+                textSize = 12.5f
+                setPadding(0, (4 * d).toInt(), 0, (8 * d).toInt())
+            }
+
+            var chosenColor = initial.colorHex
+            val colorRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, (4 * d).toInt(), 0, (4 * d).toInt())
+            }
+            val swatchViews = mutableListOf<View>()
+            for (hex in AppConfigStore.ALERT_COLORS) {
+                val v = View(this).apply {
+                    val sz = (34 * d).toInt()
+                    layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                        marginStart = (5 * d).toInt()
+                        marginEnd = (5 * d).toInt()
+                    }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor(hex))
+                        setStroke((2.5f * d).toInt(), if (hex == chosenColor) Color.WHITE else Color.TRANSPARENT)
+                    }
+                    setOnClickListener {
+                        chosenColor = hex
+                        for ((i, sv) in swatchViews.withIndex()) {
+                            val h = AppConfigStore.ALERT_COLORS[i]
+                            (sv.background as? GradientDrawable)?.setStroke(
+                                (2.5f * d).toInt(),
+                                if (h == chosenColor) Color.WHITE else Color.TRANSPARENT
+                            )
+                        }
+                    }
+                }
+                swatchViews.add(v)
+                colorRow.addView(v)
+            }
+
+            card.addView(etEmoji)
+            card.addView(etLabel)
+            card.addView(colorTitle)
+            card.addView(colorRow)
+            container.addView(card)
+
+            val btnsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val saveBtn = makePillButton("💾 حفظ التحذير", "#182821", "#00E676", Color.parseColor("#00E676")) {
                 val em = etEmoji.text.toString().trim().ifEmpty { "⚠️" }
                 val lb = etLabel.text.toString().trim().ifEmpty { "تنبيه!" }
                 onSave(initial.copy(emoji = em, label = lb, colorHex = chosenColor))
             }
-            .setNegativeButton("إلغاء", null)
-            .show()
+            val cancelBtn = makePillButton("إلغاء", "#232A36", "#CFD8DC") {
+                showCustomAlertsPage()
+            }
+            btnsRow.addView(saveBtn, LinearLayout.LayoutParams(0, (46 * d).toInt(), 1.3f).apply { marginEnd = (8 * d).toInt() })
+            btnsRow.addView(cancelBtn, LinearLayout.LayoutParams(0, (46 * d).toInt(), 0.7f))
+            container.addView(btnsRow)
+        }
     }
 }

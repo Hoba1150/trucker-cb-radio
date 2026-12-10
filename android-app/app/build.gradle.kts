@@ -19,8 +19,8 @@ android {
         applicationId = "com.truckercb.radio"
         minSdk = 24
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.7.0"
+        versionCode = 21
+        versionName = "1.8.0"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")

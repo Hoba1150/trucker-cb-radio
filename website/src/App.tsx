@@ -19,6 +19,7 @@ import {
   Cpu,
 } from 'lucide-react';
 import InteractiveAppShowcase from './components/InteractiveAppShowcase';
+import AdminDashboard from './components/AdminDashboard';
 import {
   APK_DOWNLOAD_URL,
   APP_SIZE,
@@ -44,6 +45,13 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
 };
 
 export default function App() {
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+    return <AdminDashboard />;
+  }
+  return <LandingPage />;
+}
+
+function LandingPage() {
   const [roomCode, setRoomCode] = useState('');
   const [activeTab, setActiveTab] = useState(SHOWCASE_TABS[0].id);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -214,7 +222,7 @@ export default function App() {
             </h1>
 
             <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-300">
-              تحدث مع فريقك وقوافل أصدقائك بجودة HD عبر WebRTC + Opus مع زر عائم ذكي، خفض تلقائي
+              تحدث مع فريقك وقوافل أصدقائك بجودة صوت عالية بلا تقطيع مع زر عائم ذكي، خفض تلقائي
               لصوت اللعبة، وتخصيص كامل للأصوات والتنبيهات.
             </p>
 

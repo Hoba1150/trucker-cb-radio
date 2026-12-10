@@ -24,6 +24,7 @@
         android:padding="24dp">
 
         <TextView
+            android:id="@+id/tvUpdatePill"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_pill_chip"
@@ -53,12 +54,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="الإصدار الجديد: 1.7.0"
+            android:text="الإصدار الجديد: 1.8.0"
             android:textColor="#00E5FF"
             android:textSize="14sp"
             android:textStyle="bold" />
 
         <ScrollView
+            android:id="@+id/scrollUpdateNotes"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"

@@ -1,13 +1,13 @@
 {
-  "versionCode": 20,
-  "versionName": "1.7.0",
+  "versionCode": 21,
+  "versionName": "1.8.0",
   "apkUrl": "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk",
-  "notes": "Mic Game 1.7.0: إصلاح عدم خروج الصوت عند التحدث وإصلاح موجات الصوت، تصميم قوائم HUD مدمجة وصغيرة لا تغطي شاشة اللعبة، شاشة بداية وتحديث كاملة بملء الشاشة، لوحة مدير سرية بالإحصائيات، وتوقيع رسمي جاهز للمتاجر.",
+  "notes": "Mic Game 1.8.0: واجهة صفحات كاملة متناسقة بدون نوافذ منبثقة للإعدادات والتحديثات والتنبيهات، تحسين استقرار الصوت، وتجهيز كامل للمتاجر.",
   "config": {
     "subtitle": "تواصل صوتي فوري ونقي فوق جميع الألعاب",
     "announcement": "",
     "signalingUrl": "",
-    "joinBaseUrl": "https://hoba1150.github.io/trucker-cb-radio",
+    "joinBaseUrl": "https://micgameapp.vercel.app",
     "iceServers": []
   }
 }

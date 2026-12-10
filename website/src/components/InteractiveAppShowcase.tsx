@@ -61,11 +61,11 @@ export default function InteractiveAppShowcase() {
             </span>
             <span className="text-sm font-bold text-brand-amber">Mic Game</span>
             <span className="rounded-full bg-[#1A1F28] px-2 py-0.5 text-[10px] font-bold text-slate-300">
-              1.7.0
+              1.8.0
             </span>
           </div>
           <span className="rounded-full bg-[#182821] px-2.5 py-0.5 text-[10px] font-bold text-brand-emerald">
-            ● متصل: 6 • مباشر HD
+            ● متصل: 6 • صوت نقي
           </span>
         </div>
 
