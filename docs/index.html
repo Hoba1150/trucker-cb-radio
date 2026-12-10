@@ -1,250 +1,32 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ar" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mic Game — تواصل صوتي فوري ونقي فوق جميع الألعاب</title>
-  <style>
-    :root {
-      --bg: #0B0E14;
-      --surface: #151A24;
-      --surface-2: #1C2331;
-      --accent: #FF9800;
-      --cyan: #00E5FF;
-      --green: #00E676;
-      --text: #FFFFFF;
-      --muted: #90A4AE;
-      --border: #263042;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: radial-gradient(circle at top center, #182235 0%, var(--bg) 55%);
-      color: var(--text);
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      line-height: 1.65;
-    }
-    .container {
-      max-width: 960px;
-      margin: 0 auto;
-      padding: 24px 18px 48px;
-    }
-    header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 12px 0 24px;
-      border-bottom: 1px solid var(--border);
-    }
-    .brand {
-      font-size: 22px;
-      font-weight: 800;
-      color: var(--accent);
-      text-decoration: none;
-    }
-    .nav-link {
-      color: var(--muted);
-      text-decoration: none;
-      font-size: 14px;
-      font-weight: 600;
-    }
-    .nav-link:hover { color: var(--cyan); }
-    .hero {
-      text-align: center;
-      padding: 40px 16px 28px;
-    }
-    .badge {
-      display: inline-block;
-      background: rgba(255, 152, 0, 0.14);
-      color: var(--accent);
-      border: 1px solid rgba(255, 152, 0, 0.45);
-      padding: 6px 14px;
-      border-radius: 999px;
-      font-size: 12.5px;
-      font-weight: 700;
-      margin-bottom: 14px;
-    }
-    h1 {
-      margin: 0 0 12px;
-      font-size: clamp(28px, 5vw, 42px);
-      font-weight: 900;
-    }
-    .hero p {
-      color: var(--muted);
-      max-width: 620px;
-      margin: 0 auto 24px;
-      font-size: 16px;
-    }
-    .cta-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      justify-content: center;
-    }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 14px 26px;
-      border-radius: 14px;
-      font-size: 15px;
-      font-weight: 800;
-      text-decoration: none;
-      cursor: pointer;
-    }
-    .btn-primary {
-      background: var(--accent);
-      color: #111418;
-      box-shadow: 0 10px 26px rgba(255, 152, 0, 0.28);
-    }
-    .btn-secondary {
-      background: var(--surface-2);
-      color: var(--cyan);
-      border: 1px solid var(--border);
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 14px;
-      margin-top: 28px;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 18px;
-    }
-    .card h3 {
-      margin: 0 0 6px;
-      font-size: 16px;
-      color: var(--text);
-    }
-    .card p {
-      margin: 0;
-      font-size: 13.5px;
-      color: var(--muted);
-    }
-    .join-card {
-      display: none;
-      max-width: 420px;
-      margin: 48px auto;
-      background: var(--surface);
-      border: 1.5px solid var(--accent);
-      border-radius: 22px;
-      padding: 26px;
-      text-align: center;
-      box-shadow: 0 18px 40px rgba(0,0,0,0.45);
-    }
-    .room-badge {
-      display: inline-block;
-      margin: 12px 0 16px;
-      padding: 10px 24px;
-      border-radius: 999px;
-      background: #10151E;
-      border: 1px solid var(--green);
-      color: var(--green);
-      font-size: 28px;
-      font-weight: 800;
-      letter-spacing: 4px;
-    }
-    footer {
-      margin-top: 44px;
-      padding-top: 20px;
-      border-top: 1px solid var(--border);
-      text-align: center;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    footer a { color: var(--cyan); text-decoration: none; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <!-- Direct Room Join Card (shown when ?room=XXXX is present) -->
-    <div id="joinCard" class="join-card">
-      <h2 style="margin:0;color:var(--accent)">🎙 Mic Game</h2>
-      <div id="roomDisplay" class="room-badge">----</div>
-      <p id="joinDesc" style="color:var(--muted);font-size:14px;margin:0 0 18px">
-        جاري تحويلك تلقائياً إلى القناة داخل تطبيق Mic Game...
-      </p>
-      <a id="openAppBtn" class="btn btn-primary" style="width:100%;margin-bottom:10px" href="#">🚀 فتح التطبيق والانضمام للقناة</a>
-      <a class="btn btn-secondary" style="width:100%" href="https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk">⬇ تحميل آخر إصدار MicGame.apk</a>
-    </div>
-
-    <!-- Official Landing Page -->
-    <div id="landingPage">
-      <header>
-        <a class="brand" href="./">🎙 Mic Game</a>
-        <div style="display:flex;gap:16px;align-items:center">
-          <a class="nav-link" href="#features">المميزات</a>
-          <a class="nav-link" href="privacy.html">سياسة الخصوصية</a>
-        </div>
-      </header>
-
-      <section class="hero">
-        <span class="badge">مجاني 100% • يعمل فوق جميع ألعاب الأندرويد</span>
-        <h1>تواصل صوتي فوري ونقي أثناء اللعب</h1>
-        <p>
-          زر عائم ذكي وأنيق يتيح لك التحدث مع أصدقائك عبر الإنترنت بجودة HD (WebRTC + Opus)
-          بدون تقطيع، مع خفض صوت اللعبة تلقائياً عند التحدث وتنبيهات وتفاعلات سريعة.
-        </p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk">
-            ⬇ تحميل MicGame.apk (v1.7.0)
-          </a>
-          <a class="btn btn-secondary" href="privacy.html">🔒 سياسة الخصوصية</a>
-        </div>
-      </section>
-
-      <section id="features" class="grid">
-        <div class="card">
-          <h3>🎧 صوت نقي بدون تقطيع</h3>
-          <p>محرك هجين WebRTC UDP + Opus 22kbps مع Google NetEQ لتقليل التقطيع حتى على الإنترنت الضعيف.</p>
-        </div>
-        <div class="card">
-          <h3>🕹 زر عائم احترافي</h3>
-          <p>تحكم بالمايك (ضغط، فتح مستمر، أو تلقائي VOX) وقوائم HUD مدمجة لا تغطي شاشة اللعبة.</p>
-        </div>
-        <div class="card">
-          <h3>⚡ تنبيهات وإيموجي فورية</h3>
-          <p>10 تنبيهات قابلة للتعديل بالكامل مع 36 إيموجي سريع وأصوات قابلة للتخصيص محلياً.</p>
-        </div>
-        <div class="card">
-          <h3>🎚 تحكم فردي بالصوت</h3>
-          <p>ارفع أو اخفض صوت كل لاعب بشكل مستقل (0%–200%) أو اكتمه مع تعليق تلقائي أثناء المكالمات.</p>
-        </div>
-      </section>
-
-      <footer>
-        <div>جميع الحقوق محفوظة © عبدالوهاب محمد • Mic Game</div>
-        <div style="margin-top:6px">
-          <a href="privacy.html">سياسة الخصوصية (Privacy Policy)</a>
-        </div>
-      </footer>
-    </div>
-  </div>
-
-  <script>
-    (function () {
-      var params = new URLSearchParams(window.location.search);
-      var raw = (params.get("room") || "").replace(/\D/g, "").slice(0, 4);
-      if (raw.length === 4) {
-        document.getElementById("landingPage").style.display = "none";
-        document.getElementById("joinCard").style.display = "block";
-        document.getElementById("roomDisplay").textContent = raw;
-
-        var apkUrl = "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk";
-        var intentUrl = "intent://join?room=" + encodeURIComponent(raw) +
-          "#Intent;scheme=micgame;package=com.truckercb.radio;S.browser_fallback_url=" +
-          encodeURIComponent(apkUrl) + ";end";
-        var customScheme = "micgame://join?room=" + encodeURIComponent(raw);
-
-        document.getElementById("openAppBtn").href = intentUrl;
-        setTimeout(function () { window.location.href = intentUrl; }, 120);
-        setTimeout(function () { window.location.href = customScheme; }, 750);
-      }
-    })();
-  </script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mic Game — تواصل صوتي فوري ونقي فوق جميع الألعاب</title>
+    <meta
+      name="description"
+      content="تطبيق Mic Game المجاني للأندرويد: تواصل صوتي نقي عبر WebRTC وOpus فوق جميع الألعاب، مع زر عائم ذكي، خفض صوت اللعبة تلقائياً، وتحكم كامل بصوت كل لاعب."
+    />
+    <meta property="og:title" content="Mic Game — تواصل صوتي فوري ونقي فوق جميع الألعاب" />
+    <meta
+      property="og:description"
+      content="تحدّث مع فريقك أثناء اللعب بجودة HD بدون تقطيع وبأقل استهلاك إنترنت. مجاني 100%."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://hoba1150.github.io/trucker-cb-radio/" />
+    <meta property="og:image" content="./images/ld-hero.webp" />
+    <meta name="theme-color" content="#0E121A" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/index-Bjsnv0Rw.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BuL1CogY.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>
