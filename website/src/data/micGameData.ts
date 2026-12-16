@@ -1,8 +1,12 @@
 export const APK_DOWNLOAD_URL =
   'https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk';
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '2.0.0';
 export const APP_SIZE = '19.3 MB';
+
+export const FIREBASE_PROJECT_ID = 'mic-game-stats-2026';
+export const FIREBASE_API_KEY = 'AIzaSyBN29nsd-yv9DWAiCbJighbTXb650gf7VQ';
+export const SITE_CONTENT_DOC_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/site_content/landing`;
 
 export const CORE_PILLARS = [
   {
@@ -143,3 +147,120 @@ export const FAQS = [
     a: 'لا، التطبيق مصمم ليعمل بكفاءة عالية وبأقل استهلاك ممكن لبيانات الهاتف أثناء اللعب.',
   },
 ];
+
+export interface SiteContent {
+  navCta: string;
+  heroBadge: string;
+  heroTitlePrefix: string;
+  heroTitleHighlight: string;
+  heroTitleSuffix: string;
+  heroSubtitle: string;
+  heroPrimaryBtn: string;
+  heroSecondaryBtn: string;
+  heroTrust1: string;
+  heroTrust2: string;
+  pillars: { title: string; desc: string; icon: string; accent: string }[];
+  showcaseHeadingPrefix: string;
+  showcaseHeadingHighlight: string;
+  showcaseSubheading: string;
+  showcaseTabs: {
+    id: string;
+    label: string;
+    title: string;
+    desc: string;
+    bullets: string[];
+    image: string;
+  }[];
+  gamesHeading: string;
+  gamesSubheading: string;
+  supportedGames: { name: string; genre: string }[];
+  stepsHeadingPrefix: string;
+  stepsHeadingHighlight: string;
+  howItWorks: { step: string; title: string; desc: string; icon: string }[];
+  specsHeading: string;
+  specs: { label: string; value: string }[];
+  faqHeading: string;
+  faqs: { q: string; a: string }[];
+  ctaBadge: string;
+  ctaTitlePrefix: string;
+  ctaTitleHighlight: string;
+  ctaTitleSuffix: string;
+  ctaSubtitle: string;
+  ctaButtonText: string;
+  ctaSecondaryBadge: string;
+  footerCopyright: string;
+}
+
+export const DEFAULT_SITE_CONTENT: SiteContent = {
+  navCta: 'تحميل مجاني',
+  heroBadge: `الإصدار الرسمي v${APP_VERSION} • حجم ${APP_SIZE}`,
+  heroTitlePrefix: 'تواصل صوتي',
+  heroTitleHighlight: 'بلا تقطيع',
+  heroTitleSuffix: 'فوق جميع ألعاب الأندرويد',
+  heroSubtitle:
+    'تحدث مع فريقك وقوافل أصدقائك بجودة صوت عالية بلا تقطيع مع زر عائم ذكي، خفض تلقائي لصوت اللعبة، وتخصيص كامل للأصوات والتنبيهات.',
+  heroPrimaryBtn: 'تحميل MicGame.apk',
+  heroSecondaryBtn: 'اكتشف المميزات',
+  heroTrust1: 'موقّع رسمياً وخالٍ من الإعلانات المزعجة',
+  heroTrust2: 'يعمل فوق كل الألعاب بدون روت',
+  pillars: CORE_PILLARS,
+  showcaseHeadingPrefix: 'تقنية مصممة',
+  showcaseHeadingHighlight: 'لأقصى استقرار أثناء اللعب',
+  showcaseSubheading: 'استعرض قدرات التطبيق الحقيقية من محرك الصوت إلى التخصيص الكامل',
+  showcaseTabs: SHOWCASE_TABS,
+  gamesHeading: 'يعمل بسلاسة فوق جميع الألعاب',
+  gamesSubheading: 'بدون تعديل على ملفات اللعبة — يعمل كزر عائم مستقل فوق أي تطبيق.',
+  supportedGames: SUPPORTED_GAMES,
+  stepsHeadingPrefix: 'ابدأ في',
+  stepsHeadingHighlight: '4 خطوات سريعة',
+  howItWorks: HOW_IT_WORKS,
+  specsHeading: 'المواصفات الفنية ومتطلبات التشغيل',
+  specs: SPECS,
+  faqHeading: 'الأسئلة الشائعة',
+  faqs: FAQS,
+  ctaBadge: 'جاهز للتجربة الآن',
+  ctaTitlePrefix: 'حمّل',
+  ctaTitleHighlight: 'Mic Game',
+  ctaTitleSuffix: 'وانضم لقناتك الصوتية الآن',
+  ctaSubtitle: `نسخة رسمية موقّعة جاهزة للتثبيت المباشر على الأندرويد بحجم ${APP_SIZE}.`,
+  ctaButtonText: `تحميل مباشر MicGame.apk (v${APP_VERSION})`,
+  ctaSecondaryBadge: 'Google Play (قريباً)',
+  footerCopyright: 'جميع الحقوق محفوظة © عبدالوهاب محمد',
+};
+
+export function mergeSiteContent(raw: Partial<SiteContent> | null | undefined): SiteContent {
+  if (!raw || typeof raw !== 'object') return DEFAULT_SITE_CONTENT;
+  return {
+    ...DEFAULT_SITE_CONTENT,
+    ...raw,
+    pillars: Array.isArray(raw.pillars) && raw.pillars.length > 0 ? raw.pillars : DEFAULT_SITE_CONTENT.pillars,
+    showcaseTabs:
+      Array.isArray(raw.showcaseTabs) && raw.showcaseTabs.length > 0
+        ? raw.showcaseTabs
+        : DEFAULT_SITE_CONTENT.showcaseTabs,
+    supportedGames:
+      Array.isArray(raw.supportedGames) && raw.supportedGames.length > 0
+        ? raw.supportedGames
+        : DEFAULT_SITE_CONTENT.supportedGames,
+    howItWorks:
+      Array.isArray(raw.howItWorks) && raw.howItWorks.length > 0
+        ? raw.howItWorks
+        : DEFAULT_SITE_CONTENT.howItWorks,
+    specs: Array.isArray(raw.specs) && raw.specs.length > 0 ? raw.specs : DEFAULT_SITE_CONTENT.specs,
+    faqs: Array.isArray(raw.faqs) && raw.faqs.length > 0 ? raw.faqs : DEFAULT_SITE_CONTENT.faqs,
+  };
+}
+
+export async function fetchLiveSiteContent(): Promise<SiteContent> {
+  try {
+    const res = await fetch(`${SITE_CONTENT_DOC_URL}?key=${FIREBASE_API_KEY}`, { cache: 'no-store' });
+    if (!res.ok) return DEFAULT_SITE_CONTENT;
+    const doc = await res.json();
+    const rawJson = doc?.fields?.payloadJson?.stringValue;
+    if (!rawJson) return DEFAULT_SITE_CONTENT;
+    const parsed = JSON.parse(rawJson) as Partial<SiteContent>;
+    return mergeSiteContent(parsed);
+  } catch {
+    return DEFAULT_SITE_CONTENT;
+  }
+}

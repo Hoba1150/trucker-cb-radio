@@ -1,0 +1,13 @@
+{
+  "versionCode": 23,
+  "versionName": "2.0.0",
+  "apkUrl": "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk",
+  "notes": "Mic Game 2.0.0: إطلاق الهوية الرسمية الجديدة (com.micgame.app) مع إدخال كود الغرفة يدوياً بدون كود افتراضي، وتحسينات الأداء والاستقرار.",
+  "config": {
+    "subtitle": "تواصل صوتي فوري ونقي فوق جميع الألعاب",
+    "announcement": "",
+    "signalingUrl": "",
+    "joinBaseUrl": "https://micgameapp.vercel.app",
+    "iceServers": []
+  }
+}

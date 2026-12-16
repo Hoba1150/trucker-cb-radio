@@ -10,7 +10,10 @@ import {
   Mic,
   ArrowRight,
   Clock,
+  FileEdit,
+  BarChart3,
 } from 'lucide-react';
+import SiteContentEditor from './SiteContentEditor';
 
 const PROJECT_ID = 'mic-game-stats-2026';
 const API_KEY = 'AIzaSyBN29nsd-yv9DWAiCbJighbTXb650gf7VQ';
@@ -81,6 +84,7 @@ export default function AdminDashboard() {
   const [activeRooms, setActiveRooms] = useState<RoomGroup[]>([]);
   const [activeUsersNow, setActiveUsersNow] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<string>('');
+  const [adminTab, setAdminTab] = useState<'stats' | 'editor'>('stats');
 
   const ensureIdToken = useCallback(async (): Promise<string | null> => {
     const cached = localStorage.getItem('mg_admin_token');
@@ -363,11 +367,42 @@ export default function AdminDashboard() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-7 sm:px-6">
-        {dataError && (
-          <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
-            {dataError}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setAdminTab('stats')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
+              adminTab === 'stats'
+                ? 'bg-brand-amber text-[#0E1117] shadow-glow'
+                : 'border border-white/10 bg-[#141923] text-slate-300 hover:border-white/25'
+            }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            <span>الإحصائيات والغرف المباشرة</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminTab('editor')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
+              adminTab === 'editor'
+                ? 'bg-brand-cyan text-[#0E1117] shadow-glow'
+                : 'border border-white/10 bg-[#141923] text-slate-300 hover:border-white/25'
+            }`}
+          >
+            <FileEdit className="h-4 w-4" />
+            <span>محرر نصوص الموقع المباشر</span>
+          </button>
+        </div>
+
+        {adminTab === 'editor' ? (
+          <SiteContentEditor ensureIdToken={ensureIdToken} />
+        ) : (
+          <>
+            {dataError && (
+              <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+                {dataError}
+              </div>
+            )}
 
         {/* KPI Grid */}
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -483,6 +518,8 @@ export default function AdminDashboard() {
             </table>
           </div>
         </section>
+          </>
+        )}
       </main>
     </div>
   );

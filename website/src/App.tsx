@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, MotionConfig, useScroll, useSpring } from 'framer-motion';
 import {
   Radio,
   VolumeX,
@@ -22,14 +22,10 @@ import InteractiveAppShowcase from './components/InteractiveAppShowcase';
 import AdminDashboard from './components/AdminDashboard';
 import {
   APK_DOWNLOAD_URL,
-  APP_SIZE,
   APP_VERSION,
-  CORE_PILLARS,
-  FAQS,
-  HOW_IT_WORKS,
-  SHOWCASE_TABS,
-  SPECS,
-  SUPPORTED_GAMES,
+  DEFAULT_SITE_CONTENT,
+  SiteContent,
+  fetchLiveSiteContent,
 } from './data/micGameData';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -48,14 +44,22 @@ export default function App() {
   if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
     return <AdminDashboard />;
   }
-  return <LandingPage />;
+  return (
+    <MotionConfig reducedMotion="user">
+      <LandingPage />
+    </MotionConfig>
+  );
 }
 
 function LandingPage() {
+  const [content, setContent] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
   const [roomCode, setRoomCode] = useState('');
-  const [activeTab, setActiveTab] = useState(SHOWCASE_TABS[0].id);
+  const [activeTab, setActiveTab] = useState(DEFAULT_SITE_CONTENT.showcaseTabs[0].id);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const { scrollYProgress } = useScroll();
+  const scaleX = useSpring(scrollYProgress, { stiffness: 180, damping: 28, restDelta: 0.001 });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -63,27 +67,41 @@ function LandingPage() {
     if (raw.length === 4) {
       setRoomCode(raw);
     }
+    fetchLiveSiteContent().then((live) => {
+      setContent(live);
+    });
   }, []);
 
   const intentJoinUrl =
     roomCode.length === 4
-      ? `intent://join?room=${encodeURIComponent(roomCode)}#Intent;scheme=micgame;package=com.truckercb.radio;S.browser_fallback_url=${encodeURIComponent(
+      ? `intent://join?room=${encodeURIComponent(roomCode)}#Intent;scheme=micgame;package=com.micgame.app;S.browser_fallback_url=${encodeURIComponent(
           APK_DOWNLOAD_URL
         )};end`
       : '';
 
-  const currentTab = SHOWCASE_TABS.find((t) => t.id === activeTab) || SHOWCASE_TABS[0];
+  const currentTab =
+    content.showcaseTabs.find((t) => t.id === activeTab) || content.showcaseTabs[0];
 
   return (
     <div className="min-h-screen bg-[#0B0E14] text-white">
-      {/* 1. LDPlayer-Style Sticky Gaming Portal Navbar */}
+      {/* Scroll Progress Bar */}
+      <motion.div
+        style={{ scaleX }}
+        className="fixed inset-x-0 top-0 z-[60] h-[3px] origin-right bg-gradient-to-l from-brand-amber via-brand-cyan to-brand-emerald"
+      />
+
+      {/* 1. Sticky Gaming Portal Navbar */}
       <header className="sticky top-0 z-50 border-b border-white/10 bg-[#0B0E14]/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <a href="#" className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-amber text-[#0E1117] shadow-glow">
+            <a href="#" className="group flex items-center gap-2.5">
+              <motion.span
+                whileHover={{ rotate: [0, -8, 8, 0], scale: 1.06 }}
+                transition={{ duration: 0.4 }}
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-amber text-[#0E1117] shadow-glow"
+              >
                 <Mic className="h-5 w-5" />
-              </span>
+              </motion.span>
               <span className="text-xl font-bold tracking-tight text-white">
                 Mic <span className="text-brand-amber">Game</span>
               </span>
@@ -112,13 +130,15 @@ function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-2.5">
-            <a
+            <motion.a
               href={APK_DOWNLOAD_URL}
-              className="inline-flex items-center gap-2 rounded-full bg-brand-amber px-5 py-2 text-sm font-bold text-[#0E1117] shadow-glow transition-transform duration-200 hover:-translate-y-0.5"
+              whileHover={{ y: -2, scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              className="inline-flex items-center gap-2 rounded-full bg-brand-amber px-5 py-2 text-sm font-bold text-[#0E1117] shadow-glow"
             >
               <Download className="h-4 w-4" />
-              <span>تحميل مجاني</span>
-            </a>
+              <span>{content.navCta}</span>
+            </motion.a>
             <button
               type="button"
               aria-label="القائمة"
@@ -161,41 +181,48 @@ function LandingPage() {
       </header>
 
       {/* Direct Room Join Banner when ?room=XXXX is present */}
-      {roomCode.length === 4 && (
-        <div className="mx-auto max-w-6xl px-4 pt-6 sm:px-6">
-          <div className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-brand-emerald/40 bg-[#131F1A] p-5 sm:flex-row">
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-emerald/15 px-3 py-1 text-xs font-bold text-brand-emerald">
-                <Radio className="h-3.5 w-3.5" /> رابط انضمام مباشر
-              </span>
-              <h2 className="mt-2 text-xl font-bold text-white">
-                انضم الآن إلى القناة رقم{' '}
-                <span dir="ltr" className="text-brand-amber">
-                  #{roomCode}
+      <AnimatePresence>
+        {roomCode.length === 4 && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="mx-auto max-w-6xl px-4 pt-6 sm:px-6"
+          >
+            <div className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-brand-emerald/40 bg-[#131F1A] p-5 sm:flex-row">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-emerald/15 px-3 py-1 text-xs font-bold text-brand-emerald">
+                  <Radio className="h-3.5 w-3.5 animate-pulse" /> رابط انضمام مباشر
                 </span>
-              </h2>
+                <h2 className="mt-2 text-xl font-bold text-white">
+                  انضم الآن إلى القناة رقم{' '}
+                  <span dir="ltr" className="text-brand-amber">
+                    #{roomCode}
+                  </span>
+                </h2>
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                <a
+                  href={intentJoinUrl}
+                  className="inline-flex items-center gap-2 rounded-full bg-brand-amber px-6 py-2.5 text-sm font-bold text-[#0E1117]"
+                >
+                  <Mic className="h-4 w-4" />
+                  <span>فتح Mic Game</span>
+                </a>
+                <a
+                  href={APK_DOWNLOAD_URL}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>تحميل التطبيق</span>
+                </a>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2.5">
-              <a
-                href={intentJoinUrl}
-                className="inline-flex items-center gap-2 rounded-full bg-brand-amber px-6 py-2.5 text-sm font-bold text-[#0E1117]"
-              >
-                <Mic className="h-4 w-4" />
-                <span>فتح Mic Game</span>
-              </a>
-              <a
-                href={APK_DOWNLOAD_URL}
-                className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white"
-              >
-                <Download className="h-4 w-4" />
-                <span>تحميل التطبيق</span>
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* 2. LDPlayer-Style Full-Width Gaming Hero Banner */}
+      {/* 2. Full-Width Animated Gaming Hero Banner */}
       <section className="relative overflow-hidden border-b border-white/10">
         <img
           src="./images/ld-hero.webp"
@@ -204,64 +231,90 @@ function LandingPage() {
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0E14] via-[#0B0E14]/80 to-[#0B0E14]/65" />
 
+        {/* Ambient Animated Glow Orbs */}
+        <motion.div
+          aria-hidden="true"
+          animate={{ x: [0, 26, -12, 0], y: [0, -18, 12, 0], opacity: [0.18, 0.3, 0.18] }}
+          transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute -top-16 right-10 h-64 w-64 rounded-full bg-brand-amber/25 blur-3xl"
+        />
+        <motion.div
+          aria-hidden="true"
+          animate={{ x: [0, -24, 14, 0], y: [0, 20, -14, 0], opacity: [0.14, 0.25, 0.14] }}
+          transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute bottom-0 left-12 h-72 w-72 rounded-full bg-brand-cyan/20 blur-3xl"
+        />
+
         <div className="relative z-10 mx-auto grid max-w-6xl items-center gap-10 px-4 py-12 sm:px-6 md:grid-cols-12 md:py-16">
-          {/* Hero Right/Main Copy */}
+          {/* Hero Main Copy */}
           <motion.div
-            initial={{ opacity: 0, y: 18 }}
+            initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45 }}
+            transition={{ duration: 0.55, ease: 'easeOut' }}
             className="md:col-span-6"
           >
-            <div className="inline-flex items-center gap-2 rounded-full border border-brand-amber/30 bg-brand-amber/10 px-3.5 py-1 text-xs font-bold text-brand-amber">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.4, delay: 0.08 }}
+              className="inline-flex items-center gap-2 rounded-full border border-brand-amber/30 bg-brand-amber/10 px-3.5 py-1 text-xs font-bold text-brand-amber"
+            >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>الإصدار الرسمي v{APP_VERSION} • حجم {APP_SIZE}</span>
-            </div>
+              <span>{content.heroBadge}</span>
+            </motion.div>
 
             <h1 className="mt-5 text-4xl font-bold leading-[1.18] tracking-tight sm:text-5xl">
-              تواصل صوتي <span className="text-brand-amber">بلا تقطيع</span> فوق جميع ألعاب الأندرويد
+              {content.heroTitlePrefix}{' '}
+              <span className="bg-gradient-to-l from-brand-amber to-amber-300 bg-clip-text text-transparent">
+                {content.heroTitleHighlight}
+              </span>{' '}
+              {content.heroTitleSuffix}
             </h1>
 
             <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-300">
-              تحدث مع فريقك وقوافل أصدقائك بجودة صوت عالية بلا تقطيع مع زر عائم ذكي، خفض تلقائي
-              لصوت اللعبة، وتخصيص كامل للأصوات والتنبيهات.
+              {content.heroSubtitle}
             </p>
 
             {/* Primary Gaming Software Download CTA */}
             <div className="mt-7 flex flex-wrap items-center gap-3.5">
-              <a
+              <motion.a
                 href={APK_DOWNLOAD_URL}
-                className="inline-flex items-center gap-3 rounded-2xl bg-brand-amber px-7 py-4 text-base font-bold text-[#0E1117] shadow-glow transition-all duration-200 hover:-translate-y-0.5 hover:brightness-105"
+                whileHover={{ y: -3, scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                className="inline-flex items-center gap-3 rounded-2xl bg-brand-amber px-7 py-4 text-base font-bold text-[#0E1117] shadow-glow transition-all hover:brightness-105"
               >
                 <Download className="h-5 w-5" />
-                <span>تحميل MicGame.apk</span>
-              </a>
+                <span>{content.heroPrimaryBtn}</span>
+              </motion.a>
 
-              <a
+              <motion.a
                 href="#showcase"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.98 }}
                 className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/5 px-6 py-4 text-sm font-bold text-white backdrop-blur-md transition-colors hover:bg-white/10"
               >
-                <span>اكتشف المميزات</span>
-              </a>
+                <span>{content.heroSecondaryBtn}</span>
+              </motion.a>
             </div>
 
             {/* Trust Specs Row */}
             <div className="mt-7 flex flex-wrap gap-5 text-xs font-semibold text-slate-300">
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-brand-emerald" />
-                موقّع رسمياً وخالٍ من الإعلانات المزعجة
+                {content.heroTrust1}
               </span>
               <span className="flex items-center gap-1.5">
                 <Cpu className="h-4 w-4 text-brand-cyan" />
-                يعمل فوق كل الألعاب بدون روت
+                {content.heroTrust2}
               </span>
             </div>
           </motion.div>
 
           {/* Interactive Real Mic Game UI + Floating Button Showcase */}
           <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.5, delay: 0.1 }}
+            initial={{ opacity: 0, scale: 0.94, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: 0.12, ease: 'easeOut' }}
             className="md:col-span-6"
           >
             <InteractiveAppShowcase />
@@ -270,23 +323,27 @@ function LandingPage() {
       </section>
 
       <main className="mx-auto max-w-6xl px-4 sm:px-6">
-        {/* 3. LDPlayer-Style 4 Core Feature Pillars */}
+        {/* 3. 4 Core Feature Pillars */}
         <section id="features" className="py-14">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {CORE_PILLARS.map((item, idx) => {
+            {content.pillars.map((item, idx) => {
               const Icon = ICON_MAP[item.icon] || Radio;
               return (
                 <motion.div
-                  key={item.title}
-                  initial={{ opacity: 0, y: 16 }}
+                  key={`${item.title}-${idx}`}
+                  initial={{ opacity: 0, y: 22 }}
                   whileInView={{ opacity: 1, y: 0 }}
+                  whileHover={{ y: -6, scale: 1.02 }}
                   viewport={{ once: true, margin: '-40px' }}
-                  transition={{ duration: 0.4, delay: idx * 0.06 }}
+                  transition={{ duration: 0.4, delay: idx * 0.07 }}
                   className="rounded-card border border-white/10 bg-[#141923] p-6 transition-colors hover:border-brand-amber/40"
                 >
-                  <span className={`inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#0E1117] ${item.accent}`}>
+                  <motion.span
+                    whileHover={{ rotate: 8, scale: 1.1 }}
+                    className={`inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#0E1117] ${item.accent}`}
+                  >
                     <Icon className="h-5 w-5" />
-                  </span>
+                  </motion.span>
                   <h3 className="mt-4 text-base font-bold text-white">{item.title}</h3>
                   <p className="mt-2 text-xs leading-relaxed text-slate-400">{item.desc}</p>
                 </motion.div>
@@ -295,66 +352,91 @@ function LandingPage() {
           </div>
         </section>
 
-        {/* 4. Interactive Feature Showcase Tabs (LDPlayer Style) */}
+        {/* 4. Interactive Feature Showcase Tabs */}
         <section id="showcase" className="py-10">
-          <div className="mb-8 text-center">
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.45 }}
+            className="mb-8 text-center"
+          >
             <h2 className="text-3xl font-bold sm:text-4xl">
-              تقنية مصممة <span className="text-brand-amber">لأقصى استقرار أثناء اللعب</span>
+              {content.showcaseHeadingPrefix}{' '}
+              <span className="text-brand-amber">{content.showcaseHeadingHighlight}</span>
             </h2>
-            <p className="mt-2 text-sm text-slate-400">
-              استعرض قدرات التطبيق الحقيقية من محرك الصوت إلى التخصيص الكامل
-            </p>
-          </div>
+            <p className="mt-2 text-sm text-slate-400">{content.showcaseSubheading}</p>
+          </motion.div>
 
           <div className="mb-6 flex flex-wrap justify-center gap-2">
-            {SHOWCASE_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`rounded-full px-5 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-                  activeTab === tab.id
-                    ? 'bg-brand-amber text-[#0E1117] shadow-glow'
-                    : 'border border-white/10 bg-[#141923] text-slate-300 hover:border-white/25'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            {content.showcaseTabs.map((tab) => {
+              const isSelected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative rounded-full px-5 py-2.5 text-xs font-bold transition-colors sm:text-sm ${
+                    isSelected
+                      ? 'text-[#0E1117]'
+                      : 'border border-white/10 bg-[#141923] text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="showcaseTabPill"
+                      transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                      className="absolute inset-0 rounded-full bg-brand-amber shadow-glow"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="overflow-hidden rounded-[26px] border border-white/10 bg-[#141923] p-6 shadow-elevated md:p-8">
             <AnimatePresence mode="wait">
               <motion.div
                 key={currentTab.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.28 }}
+                initial={{ opacity: 0, y: 14, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -12, scale: 0.99 }}
+                transition={{ duration: 0.3 }}
                 className="grid items-center gap-8 md:grid-cols-12"
               >
                 <div className="md:col-span-6">
                   <h3 className="text-2xl font-bold text-white">{currentTab.title}</h3>
                   <p className="mt-3 text-sm leading-relaxed text-slate-300">{currentTab.desc}</p>
                   <ul className="mt-5 space-y-2.5">
-                    {currentTab.bullets.map((b) => (
-                      <li key={b} className="flex items-center gap-2.5 text-sm text-slate-200">
+                    {currentTab.bullets.map((b, i) => (
+                      <motion.li
+                        key={`${b}-${i}`}
+                        initial={{ opacity: 0, x: 10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ duration: 0.25, delay: i * 0.06 }}
+                        className="flex items-center gap-2.5 text-sm text-slate-200"
+                      >
                         <CheckCircle2 className="h-4 w-4 shrink-0 text-brand-emerald" />
                         <span>{b}</span>
-                      </li>
+                      </motion.li>
                     ))}
                   </ul>
                 </div>
 
                 <div className="md:col-span-6">
-                  <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#0E1117]">
+                  <motion.div
+                    whileHover={{ scale: 1.02 }}
+                    transition={{ duration: 0.3 }}
+                    className="overflow-hidden rounded-2xl border border-white/10 bg-[#0E1117]"
+                  >
                     <img
                       src={currentTab.image}
                       alt={currentTab.title}
                       loading="lazy"
                       className="aspect-video w-full object-cover"
                     />
-                  </div>
+                  </motion.div>
                 </div>
               </motion.div>
             </AnimatePresence>
@@ -363,19 +445,27 @@ function LandingPage() {
 
         {/* 5. Supported Games Strip */}
         <section id="games" className="py-12">
-          <div className="mb-8 flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-end">
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="mb-8 flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-end"
+          >
             <div>
-              <h2 className="text-2xl font-bold sm:text-3xl">يعمل بسلاسة فوق جميع الألعاب</h2>
-              <p className="mt-1 text-sm text-slate-400">
-                بدون تعديل على ملفات اللعبة — يعمل كزر عائم مستقل فوق أي تطبيق.
-              </p>
+              <h2 className="text-2xl font-bold sm:text-3xl">{content.gamesHeading}</h2>
+              <p className="mt-1 text-sm text-slate-400">{content.gamesSubheading}</p>
             </div>
-          </div>
+          </motion.div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {SUPPORTED_GAMES.map((g) => (
-              <div
-                key={g.name}
+            {content.supportedGames.map((g, idx) => (
+              <motion.div
+                key={`${g.name}-${idx}`}
+                initial={{ opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                whileHover={{ y: -5, scale: 1.03 }}
+                viewport={{ once: true, margin: '-30px' }}
+                transition={{ duration: 0.35, delay: idx * 0.05 }}
                 className="rounded-2xl border border-white/10 bg-[#141923] p-4 text-center transition-colors hover:border-brand-cyan/40"
               >
                 <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#0E1117] text-brand-cyan">
@@ -385,23 +475,34 @@ function LandingPage() {
                   {g.name}
                 </div>
                 <div className="mt-1 text-[11px] text-slate-400">{g.genre}</div>
-              </div>
+              </motion.div>
             ))}
           </div>
         </section>
 
         {/* 6. 4-Step How It Works */}
         <section className="py-10">
-          <h2 className="mb-8 text-center text-2xl font-bold sm:text-3xl">
-            ابدأ في <span className="text-brand-amber">4 خطوات سريعة</span>
-          </h2>
+          <motion.h2
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="mb-8 text-center text-2xl font-bold sm:text-3xl"
+          >
+            {content.stepsHeadingPrefix}{' '}
+            <span className="text-brand-amber">{content.stepsHeadingHighlight}</span>
+          </motion.h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {HOW_IT_WORKS.map((step) => {
+            {content.howItWorks.map((step, idx) => {
               const Icon = ICON_MAP[step.icon] || Sparkles;
               return (
-                <div
+                <motion.div
                   key={step.step}
-                  className="rounded-2xl border border-white/10 bg-[#141923] p-5"
+                  initial={{ opacity: 0, y: 20 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  whileHover={{ y: -5 }}
+                  viewport={{ once: true, margin: '-30px' }}
+                  transition={{ duration: 0.38, delay: idx * 0.07 }}
+                  className="rounded-2xl border border-white/10 bg-[#141923] p-5 transition-colors hover:border-brand-amber/35"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-amber/15 text-brand-amber">
@@ -413,41 +514,58 @@ function LandingPage() {
                   </div>
                   <h3 className="mt-4 text-base font-bold text-white">{step.title}</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{step.desc}</p>
-                </div>
+                </motion.div>
               );
             })}
           </div>
         </section>
 
-        {/* 7. Technical Specs Strip (LDPlayer Portal Table) */}
+        {/* 7. Technical Specs Strip */}
         <section id="specs" className="py-10">
-          <div className="overflow-hidden rounded-[24px] border border-white/10 bg-[#141923]">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.45 }}
+            className="overflow-hidden rounded-[24px] border border-white/10 bg-[#141923]"
+          >
             <div className="border-b border-white/10 px-6 py-4">
-              <h2 className="text-lg font-bold text-white">المواصفات الفنية ومتطلبات التشغيل</h2>
+              <h2 className="text-lg font-bold text-white">{content.specsHeading}</h2>
             </div>
             <div className="divide-y divide-white/5">
-              {SPECS.map((sp) => (
+              {content.specs.map((sp, idx) => (
                 <div
-                  key={sp.label}
-                  className="flex flex-col justify-between gap-1 px-6 py-3.5 text-sm sm:flex-row sm:items-center"
+                  key={`${sp.label}-${idx}`}
+                  className="flex flex-col justify-between gap-1 px-6 py-3.5 text-sm transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center"
                 >
                   <span className="text-slate-400">{sp.label}</span>
                   <span className="font-semibold text-white">{sp.value}</span>
                 </div>
               ))}
             </div>
-          </div>
+          </motion.div>
         </section>
 
         {/* 8. FAQ Accordion */}
         <section id="faq" className="mx-auto max-w-3xl py-12">
-          <h2 className="mb-7 text-center text-2xl font-bold sm:text-3xl">الأسئلة الشائعة</h2>
+          <motion.h2
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="mb-7 text-center text-2xl font-bold sm:text-3xl"
+          >
+            {content.faqHeading}
+          </motion.h2>
           <div className="space-y-3">
-            {FAQS.map((faq, idx) => {
+            {content.faqs.map((faq, idx) => {
               const isOpen = openFaq === idx;
               return (
-                <div
-                  key={faq.q}
+                <motion.div
+                  key={`${faq.q}-${idx}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true }}
+                  transition={{ duration: 0.3, delay: idx * 0.04 }}
                   className="overflow-hidden rounded-2xl border border-white/10 bg-[#141923]"
                 >
                   <button
@@ -478,36 +596,43 @@ function LandingPage() {
                       </motion.div>
                     )}
                   </AnimatePresence>
-                </div>
+                </motion.div>
               );
             })}
           </div>
         </section>
 
         {/* 9. Grand Closing Download CTA */}
-        <section className="mb-14 rounded-[28px] border border-brand-amber/30 bg-gradient-to-br from-[#1B1710] via-[#141923] to-[#0E1117] px-6 py-12 text-center shadow-elevated">
+        <motion.section
+          initial={{ opacity: 0, y: 24, scale: 0.98 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.5 }}
+          className="relative mb-14 overflow-hidden rounded-[28px] border border-brand-amber/30 bg-gradient-to-br from-[#1B1710] via-[#141923] to-[#0E1117] px-6 py-12 text-center shadow-elevated"
+        >
           <span className="inline-flex items-center gap-2 rounded-full bg-brand-amber/15 px-3.5 py-1 text-xs font-bold text-brand-amber">
-            <Smartphone className="h-3.5 w-3.5" /> جاهز للتجربة الآن
+            <Smartphone className="h-3.5 w-3.5" /> {content.ctaBadge}
           </span>
           <h2 className="mt-4 text-3xl font-bold text-white sm:text-4xl">
-            حمّل <span className="text-brand-amber">Mic Game</span> وانضم لقناتك الصوتية الآن
+            {content.ctaTitlePrefix} <span className="text-brand-amber">{content.ctaTitleHighlight}</span>{' '}
+            {content.ctaTitleSuffix}
           </h2>
-          <p className="mx-auto mt-2.5 max-w-xl text-sm text-slate-300">
-            نسخة رسمية موقّعة جاهزة للتثبيت المباشر على الأندرويد بحجم {APP_SIZE}.
-          </p>
+          <p className="mx-auto mt-2.5 max-w-xl text-sm text-slate-300">{content.ctaSubtitle}</p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-            <a
+            <motion.a
               href={APK_DOWNLOAD_URL}
-              className="inline-flex items-center gap-2.5 rounded-full bg-brand-amber px-7 py-3.5 text-sm font-bold text-[#0E1117] shadow-glow transition-transform hover:-translate-y-0.5"
+              whileHover={{ y: -3, scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              className="inline-flex items-center gap-2.5 rounded-full bg-brand-amber px-7 py-3.5 text-sm font-bold text-[#0E1117] shadow-glow"
             >
               <Download className="h-5 w-5" />
-              <span>تحميل مباشر MicGame.apk (v{APP_VERSION})</span>
-            </a>
+              <span>{content.ctaButtonText}</span>
+            </motion.a>
             <span className="rounded-full border border-white/15 bg-white/5 px-5 py-3 text-xs font-semibold text-slate-400">
-              Google Play (قريباً)
+              {content.ctaSecondaryBadge}
             </span>
           </div>
-        </section>
+        </motion.section>
       </main>
 
       {/* 10. Clean Gaming Portal Footer */}
@@ -516,7 +641,7 @@ function LandingPage() {
           <div className="flex items-center gap-2 font-bold text-white">
             <Mic className="h-4 w-4 text-brand-amber" />
             <span>Mic Game</span>
-            <span className="font-normal text-slate-400">• جميع الحقوق محفوظة © عبدالوهاب محمد</span>
+            <span className="font-normal text-slate-400">• {content.footerCopyright}</span>
           </div>
           <div className="flex items-center gap-6">
             <a href="#features" className="hover:text-white">

@@ -22,7 +22,7 @@ class AppUpdater(private val activity: Activity) {
 
     companion object {
         private const val VERSION_JSON_URL =
-            "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/version.json"
+            "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/version_v2.json"
         private const val DEFAULT_APK_URL =
             "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk"
 

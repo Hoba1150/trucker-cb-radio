@@ -26,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -111,6 +112,10 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("RtlHardcoded")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (packageName == "com.truckercb.radio") {
+            showLegacyMigrationBlocker()
+            return
+        }
         setContentView(R.layout.activity_main)
 
         drawerLayout = findViewById(R.id.drawerLayout)
@@ -166,8 +171,8 @@ class MainActivity : AppCompatActivity() {
 
         statsClient = FirebaseStatsClient(this)
         etNickname.setText(prefs.getString("nickname", "لاعب 1"))
-        val savedRoom = prefs.getString("room", "4829") ?: "4829"
-        etRoomCode.setText(savedRoom.filter { it.isDigit() }.take(4).padStart(4, '0'))
+        val savedRoom = prefs.getString("room", "")?.filter { it.isDigit() }?.take(4).orEmpty()
+        etRoomCode.setText(if (savedRoom.length == 4) savedRoom else "")
         statsClient.registerDeviceInstall(etNickname.text.toString())
         handleIncomingDeepLink(intent)
 
@@ -266,6 +271,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (packageName == "com.truckercb.radio") {
+            stopService(Intent(this, WalkieOverlayService::class.java))
+            return
+        }
         suppressControlCallbacks = true
         val savedMode = prefs.getInt("mic_mode", if (prefs.getBoolean("toggle_mode", false)) 1 else 0)
         rbPtt.isChecked = savedMode == 0
@@ -666,5 +675,159 @@ class MainActivity : AppCompatActivity() {
         if (::statsClient.isInitialized) {
             statsClient.release()
         }
+    }
+
+    private fun showLegacyMigrationBlocker() {
+        stopService(Intent(this, WalkieOverlayService::class.java))
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                finishAffinity()
+            }
+        })
+
+        val d = resources.displayMetrics.density
+        val bg = Color.parseColor("#0E1117")
+        val surface = Color.parseColor("#1A1F28")
+        val amber = Color.parseColor("#FF9800")
+        val cyan = Color.parseColor("#00E5FF")
+        val red = Color.parseColor("#FF5252")
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bg)
+            isFillViewport = true
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding((22 * d).toInt(), (40 * d).toInt(), (22 * d).toInt(), (32 * d).toInt())
+        }
+
+        val badge = TextView(this).apply {
+            text = "⚠️ إشعار انتقال إلزامي"
+            setTextColor(amber)
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding((14 * d).toInt(), (6 * d).toInt(), (14 * d).toInt(), (6 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 99f * d
+                setColor(Color.parseColor("#2A1F10"))
+                setStroke((1 * d).toInt(), amber)
+            }
+        }
+
+        val title = TextView(this).apply {
+            text = "تم إيقاف هذه النسخة نهائياً"
+            setTextColor(Color.WHITE)
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, (18 * d).toInt(), 0, (10 * d).toInt())
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 18f * d
+                setColor(surface)
+                setStroke((1 * d).toInt(), Color.parseColor("#2A3241"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * d).toInt()
+                bottomMargin = (18 * d).toInt()
+            }
+        }
+
+        val body = TextView(this).apply {
+            text = "نعتذر لك عن الإزعاج، لقد تم نقل تطبيق Mic Game إلى حزمة رسمية جديدة وتحديث شامل.\n\nللمتابعة والاستمتاع بجميع المميزات والتحديثات الجديدة:\n1) ادخل إلى الموقع الرسمي وحمّل النسخة الأخيرة المعدّلة.\n2) قم بحذف هذه النسخة السابقة من جهازك."
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 14.5f
+            setLineSpacing(5f * d, 1.15f)
+        }
+
+        val linkBox = TextView(this).apply {
+            text = "https://micgameapp.vercel.app/"
+            setTextColor(cyan)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextIsSelectable(true)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 12f * d
+                setColor(Color.parseColor("#11161E"))
+                setStroke((1 * d).toInt(), Color.parseColor("#223042"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (14 * d).toInt() }
+        }
+
+        card.addView(body)
+        card.addView(linkBox)
+
+        val btnDownloadNew = Button(this).apply {
+            text = "🌐 الدخول للموقع الرسمي وتحميل النسخة الجديدة"
+            textSize = 14f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#0E1117"))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = 16f * d
+                setColor(amber)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (52 * d).toInt()
+            ).apply { bottomMargin = (12 * d).toInt() }
+            setOnClickListener {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://micgameapp.vercel.app/")))
+            }
+        }
+
+        val btnUninstallOld = Button(this).apply {
+            text = "🗑 حذف النسخة السابقة الآن"
+            textSize = 14f
+            isAllCaps = false
+            setTextColor(red)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = 16f * d
+                setColor(Color.parseColor("#2A1518"))
+                setStroke((1.5f * d).toInt(), red)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (50 * d).toInt()
+            )
+            setOnClickListener {
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")).apply {
+                            putExtra(Intent.EXTRA_RETURN_RESULT, false)
+                        }
+                    )
+                } catch (_: Exception) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+            }
+        }
+
+        root.addView(badge)
+        root.addView(title)
+        root.addView(card)
+        root.addView(btnDownloadNew)
+        root.addView(btnUninstallOld)
+        scroll.addView(root)
+        setContentView(scroll)
     }
 }

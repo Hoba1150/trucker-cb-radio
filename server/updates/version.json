@@ -1,11 +1,11 @@
 {
-  "versionCode": 21,
-  "versionName": "1.8.0",
-  "apkUrl": "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk",
-  "notes": "Mic Game 1.8.0: واجهة صفحات كاملة متناسقة بدون نوافذ منبثقة للإعدادات والتحديثات والتنبيهات، تحسين استقرار الصوت، وتجهيز كامل للمتاجر.",
+  "versionCode": 22,
+  "versionName": "1.8.1",
+  "apkUrl": "https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame-Legacy-Notice.apk",
+  "notes": "إشعار انتقال إلزامي: تم نقل Mic Game إلى الحزمة الرسمية الجديدة. حدّث الآن ثم ادخل إلى https://micgameapp.vercel.app/ لتحميل النسخة الجديدة وحذف هذه النسخة القديمة.",
   "config": {
-    "subtitle": "تواصل صوتي فوري ونقي فوق جميع الألعاب",
-    "announcement": "",
+    "subtitle": "تم نقل التطبيق — يرجى التحديث للانتقال",
+    "announcement": "تم إيقاف هذه الحزمة القديمة. حدّث الآن ثم حمّل النسخة الرسمية الجديدة من https://micgameapp.vercel.app/",
     "signalingUrl": "",
     "joinBaseUrl": "https://micgameapp.vercel.app",
     "iceServers": []

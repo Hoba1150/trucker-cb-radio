@@ -16,11 +16,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.truckercb.radio"
+        applicationId = "com.micgame.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 21
-        versionName = "1.8.0"
+        versionCode = 23
+        versionName = "2.0.0"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
