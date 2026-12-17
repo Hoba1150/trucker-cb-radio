@@ -1,5 +1,5 @@
 export const APK_DOWNLOAD_URL =
-  'https://raw.githubusercontent.com/Hoba1150/trucker-cb-radio/main/server/updates/MicGame.apk';
+  'https://com-micgame-app.ar.uptodown.com/android/dw';
 
 export const APP_VERSION = '2.0.0';
 export const APP_SIZE = '19.3 MB';
@@ -192,14 +192,14 @@ export interface SiteContent {
 }
 
 export const DEFAULT_SITE_CONTENT: SiteContent = {
-  navCta: 'تحميل مجاني',
+  navCta: 'تحميل من Uptodown',
   heroBadge: `الإصدار الرسمي v${APP_VERSION} • حجم ${APP_SIZE}`,
   heroTitlePrefix: 'تواصل صوتي',
   heroTitleHighlight: 'بلا تقطيع',
   heroTitleSuffix: 'فوق جميع ألعاب الأندرويد',
   heroSubtitle:
     'تحدث مع فريقك وقوافل أصدقائك بجودة صوت عالية بلا تقطيع مع زر عائم ذكي، خفض تلقائي لصوت اللعبة، وتخصيص كامل للأصوات والتنبيهات.',
-  heroPrimaryBtn: 'تحميل MicGame.apk',
+  heroPrimaryBtn: 'تحميل من Uptodown',
   heroSecondaryBtn: 'اكتشف المميزات',
   heroTrust1: 'موقّع رسمياً وخالٍ من الإعلانات المزعجة',
   heroTrust2: 'يعمل فوق كل الألعاب بدون روت',
@@ -223,7 +223,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   ctaTitleHighlight: 'Mic Game',
   ctaTitleSuffix: 'وانضم لقناتك الصوتية الآن',
   ctaSubtitle: `نسخة رسمية موقّعة جاهزة للتثبيت المباشر على الأندرويد بحجم ${APP_SIZE}.`,
-  ctaButtonText: `تحميل مباشر MicGame.apk (v${APP_VERSION})`,
+  ctaButtonText: `تحميل من Uptodown (v${APP_VERSION})`,
   ctaSecondaryBadge: 'Google Play (قريباً)',
   footerCopyright: 'جميع الحقوق محفوظة © عبدالوهاب محمد',
 };

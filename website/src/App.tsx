@@ -132,6 +132,8 @@ function LandingPage() {
           <div className="flex items-center gap-2.5">
             <motion.a
               href={APK_DOWNLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
               whileHover={{ y: -2, scale: 1.03 }}
               whileTap={{ scale: 0.97 }}
               className="inline-flex items-center gap-2 rounded-full bg-brand-amber px-5 py-2 text-sm font-bold text-[#0E1117] shadow-glow"
@@ -211,10 +213,12 @@ function LandingPage() {
                 </a>
                 <a
                   href={APK_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white"
                 >
                   <Download className="h-4 w-4" />
-                  <span>تحميل التطبيق</span>
+                  <span>تحميل من Uptodown</span>
                 </a>
               </div>
             </div>
@@ -279,6 +283,8 @@ function LandingPage() {
             <div className="mt-7 flex flex-wrap items-center gap-3.5">
               <motion.a
                 href={APK_DOWNLOAD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
                 whileHover={{ y: -3, scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
                 className="inline-flex items-center gap-3 rounded-2xl bg-brand-amber px-7 py-4 text-base font-bold text-[#0E1117] shadow-glow transition-all hover:brightness-105"
@@ -621,6 +627,8 @@ function LandingPage() {
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <motion.a
               href={APK_DOWNLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
               whileHover={{ y: -3, scale: 1.03 }}
               whileTap={{ scale: 0.97 }}
               className="inline-flex items-center gap-2.5 rounded-full bg-brand-amber px-7 py-3.5 text-sm font-bold text-[#0E1117] shadow-glow"
